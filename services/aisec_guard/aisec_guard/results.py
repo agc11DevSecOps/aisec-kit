@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Clean an MCP `tools/call` result so it stays a valid result for the agent.
 
 Pure functions, no gRPC and no model: `flagged` is injected. Everything the agent can read is

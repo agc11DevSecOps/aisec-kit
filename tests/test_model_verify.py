@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Live signature verification for G6: the record comes from running the verifier."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G15: the gateway with aisec-guard is declared, configured fail-closed, and the only MCP path."""
 from __future__ import annotations
 

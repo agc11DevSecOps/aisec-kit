@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Run Bandit only on the Python files git knows about (G2).
 
 `bandit -r .` walks everything on disk, including virtual environments, tool

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 # Synthetic cases for the kit's own SAST rules (rules/sast/aisec). Never run.
 # "ruleid: X" on the line above means rule X must fire on the next line; "ok: X" means it must not.
 import os

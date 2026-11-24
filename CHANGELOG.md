@@ -14,3 +14,7 @@ single policy with file evidence, fail-closed, local by default:
 - **Reusable GitHub workflow** pinned by commit SHA; ephemeral runner script; aisec-guard, an
   ExtMcp policy server for agentgateway.
 - A repository's own policy cannot silently drop gates added by later kit versions.
+- **First run:** `tools/bootstrap.py` builds the tool environment from the hash-locked requirements
+  with Python 3.12, installs the pinned binaries and the pre-commit hook; `aisec.py doctor` names
+  a wrong Python or a missing tool with its fix before any gate runs. docs/QUICKSTART.md covers
+  setup, CI and troubleshooting.

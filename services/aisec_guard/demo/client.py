@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Call the demo tools through agentgateway and print what the agent would read."""
 import asyncio
 import sys

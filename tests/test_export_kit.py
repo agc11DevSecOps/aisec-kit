@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Exporting the kit into its own repository: from git, complete, verified, without lab files."""
 from __future__ import annotations
 

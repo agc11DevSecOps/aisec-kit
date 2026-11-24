@@ -1,5 +1,7 @@
 # Security policy
 
+aisec-kit is maintained by Alberto Galán (Neocupsec). Security reports go through GitHub only; there is no public email for them.
+
 ## Reporting a vulnerability
 
 Please report it privately through GitHub: **Security → Report a vulnerability** in this

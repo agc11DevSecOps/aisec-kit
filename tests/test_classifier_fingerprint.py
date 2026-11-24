@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Classifier fingerprint: score drift on fixed texts is a finding."""
 from __future__ import annotations
 

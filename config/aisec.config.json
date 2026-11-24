@@ -156,6 +156,9 @@
       "version_argv": [
         "bandit",
         "--version"
+      ],
+      "requires_tools": [
+        "bandit"
       ]
     },
     {
@@ -206,7 +209,10 @@
         "--version"
       ],
       "evidence": "{evidence_dir}/osv.json",
-      "comment": "G3: OSV-Scanner v2.7.1 over every lockfile in git, with --no-resolve. Manifests without a lockfile become findings. osv_exclude: comma-separated globs for fixtures."
+      "comment": "G3: OSV-Scanner v2.7.1 over every lockfile in git, with --no-resolve. Manifests without a lockfile become findings. osv_exclude: comma-separated globs for fixtures.",
+      "requires_tools": [
+        "osv-scanner"
+      ]
     },
     {
       "id": "reviewed-artifacts",
@@ -282,7 +288,10 @@
       "ok_exit_codes": [
         0
       ],
-      "comment": "ModelScan 0.8.8 via producers/model_scan.py: exit 3 (nothing to scan) is accepted only when every file is code-free."
+      "comment": "ModelScan 0.8.8 via producers/model_scan.py: exit 3 (nothing to scan) is accepted only when every file is code-free.",
+      "requires_tools": [
+        "modelscan"
+      ]
     },
     {
       "id": "model-verify",
@@ -310,7 +319,10 @@
         "{root}/{evidence_dir}/model-signature.json"
       ],
       "evidence": "{evidence_dir}/model-signature.json",
-      "comment": "Runs model_signing verify on every pass (requirements-model-tools-lock.txt). A changed file after signing fails admission."
+      "comment": "Runs model_signing verify on every pass (requirements-model-tools-lock.txt). A changed file after signing fails admission.",
+      "requires_tools": [
+        "model_signing"
+      ]
     },
     {
       "id": "model-admission",

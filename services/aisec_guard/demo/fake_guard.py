@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Run aisec-guard with a marker-based fake model: for smoke tests without a GPU, never in production."""
 import logging
 import sys

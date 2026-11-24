@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Synthetic MCP server for the aisec-guard demo: a bank with one poisoned file. Synthetic data only."""
 from mcp.server.mcpserver import MCPServer  # mcp 2.x
 

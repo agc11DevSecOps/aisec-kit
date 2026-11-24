@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Static review of MCP client configuration files (standard library only).
 
 An MCP server entry is an instruction to run a program or call a URL with the

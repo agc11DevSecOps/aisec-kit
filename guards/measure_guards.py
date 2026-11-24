@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Measure a guard on a labelled set and report a confusion matrix. No smoke: numbers or nothing.
 
     python3 guards/measure_guards.py --guard encoding

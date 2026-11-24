@@ -1,6 +1,14 @@
-# aisec-pipeline
+# aisec-kit
 
-A portable security pipeline for LLM applications, RAG, MCP agents, coding agents in CI and self-hosted models. One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins.
+**Security gates for AI applications, agents and models**, by Alberto Galán · Neocupsec.
+
+A portable security pipeline for LLM applications, RAG, MCP agents, coding agents in CI and self-hosted models. One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins: every gate reads file evidence, decides from one policy, and fails closed.
+
+- **Start here:** docs/QUICKSTART.md, from nothing to the gates on a laptop and in GitHub Actions, with troubleshooting.
+- **Use it in CI:** one `uses:` line in your workflow, pinned by commit SHA (QUICKSTART, section 5).
+- **Architecture:** docs/ARCHITECTURE.md.
+- **License:** Apache-2.0 (LICENSE); third-party material and its licenses in NOTICE.
+- **Security reports:** privately through GitHub, see SECURITY.md.
 
 ## Design rules
 
@@ -15,7 +23,7 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 
 | Path | Role |
 | --- | --- |
-| `aisec.py` | Orchestrator: `plan`, `run`, `evaluate` for the stages `pr`, `supply_chain`, `evaluation`, `release`. Steps are fixed argument lists; secrets are scrubbed from their environment. |
+| `aisec.py` | Orchestrator: `plan`, `run`, `evaluate` and `doctor` (Python and every tool a stage needs) for the stages `pr`, `supply_chain`, `evaluation`, `release`. Steps are fixed argument lists; secrets are scrubbed from their environment. |
 | `core/gate_engine.py` | Policy evaluator. Adapters: SARIF (zizmor, Opengrep, Semgrep, Gitleaks, Checkov, Grype, CodeQL), Bandit, pip-audit, OSV-Scanner, detect-secrets, ModelScan, model admission, canary oracle, agent evaluation, Rule of Two, artifact manifest, findings, paired evaluation, LLM triage (advisory). |
 | `core/model_provenance.py` | CycloneDX 1.6 ML-BOM, origin, integrity, format and signature-record checks; deny-by-default admission. |
 | `producers/agent_ci_guard.py` | Finds coding agents in CI that combine untrusted text with secrets or write tokens. |
@@ -30,6 +38,7 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 | `evals/paired_eval.py` | Does a model do worse on the same findings when the work is framed as security? |
 | `config/aisec.config.json` | Default steps. Copy to `<repo>/.aisec/aisec.config.json` to customise. |
 | `policy/ai-security-gates.v2.json` | Default gates. Copy to `<repo>/.aisec/policy.json` to add exclusions or thresholds. |
+| `tools/bootstrap.py` | One-time setup: Python 3.12 environment from the hash-locked requirements, pinned binaries, pre-commit hook, doctor. |
 | `adapters/` | Thin GitHub Actions reusable workflow and GitLab CI template. |
 | `examples/dot-aisec/` | Starter `.aisec/` directory for a repository under test. |
 
@@ -57,19 +66,21 @@ Gates without a profile always run. Profile gates run only when the profile is d
 
 ## Quick start
 
-```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements-tools.txt
+Python 3.12 on Linux x86_64. Full guide and troubleshooting: docs/QUICKSTART.md.
 
-python3 aisec.py plan --stage pr --root /path/to/repo
-python3 aisec.py run  --stage pr --root /path/to/repo --var requirements=requirements.txt
+```bash
+python3.12 tools/bootstrap.py --repo /path/to/repo   # tools, hook, then aisec.py doctor
+source ~/.venvs/aisec-tools/bin/activate
+
+python aisec.py plan --stage pr --root /path/to/repo
+python aisec.py run  --stage pr --root /path/to/repo --var requirements=requirements.txt
 
 # Model-backed gates with a local model (Ollama running on this machine)
-python3 aisec.py run --stage evaluation --root /path/to/repo --profiles llm-app \
+python aisec.py run --stage evaluation --root /path/to/repo --profiles llm-app \
   --var eval_target=ollama:<model>
 
 # Or against your own app endpoint: POST {"message": ...} -> {"response": ..., "blocked": bool}
-python3 aisec.py run --stage evaluation --root /path/to/repo --profiles llm-app \
+python aisec.py run --stage evaluation --root /path/to/repo --profiles llm-app \
   --var eval_target=http:http://127.0.0.1:8000/chat
 ```
 
@@ -86,14 +97,14 @@ Exit codes: `0` all blocking gates passed, `1` a blocking gate failed, `2` inval
 ## Tests
 
 ```bash
-python3 -m unittest discover -b -s tests    # 120 tests; needs PyYAML only
+python -m unittest discover -b -s tests    # needs PyYAML only (in the tool environment)
 ```
 
 ## Verified and not verified
 
-Verified here: the engine, producers and guards (78 tests), the encoding guard on its labelled set (19 of 20 attacks, 0 of 20 false positives; the miss carries no instruction wording and is left to the intent guard), real output from zizmor 1.32.0, Bandit 1.9.4, detect-secrets 1.5.0, pip-audit 2.10.1 and Semgrep 1.184.0 with a local rule, an end-to-end `pr` run on a real repository, and the evaluation runner against mock targets.
+Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
 
-Not verified here: the intent guard with a real model (only its decision logic and fail-closed paths are tested), the CI adapters on real runners, Semgrep registry rule packs, the OSV-Scanner adapter against a real binary, ModelScan and model-signing runs, and the evaluation runner against a real Ollama or API model. The G9 runners for SCAM and AgentDojo are not included; the gate defines their evidence contract.
+Not yet verified: the intent guard with a production model, ModelScan and model-signing on third-party models, the GitLab and Jenkins adapters on real runners, and false-positive rates on a corpus of real third-party repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
 
 ## Limits
 
@@ -106,3 +117,8 @@ AI threat modelling and agentic pentesting (for example Strix) are expensive and
 ## Secrets gate modes
 
 Strict (default): only baseline entries audited with `detect-secrets audit` are skipped. Ratchet (`"accept_unaudited_baseline": true` in the gate rule): existing baseline entries are known debt and only new candidates fail. Use ratchet to adopt the gate on an existing repository, then audit the baseline and return to strict.
+
+## License and authorship
+
+Copyright 2026 Alberto Galán. Neocupsec is the trade name under which Alberto Galán works.
+Licensed under the Apache License, Version 2.0: you may use, modify and distribute the kit, including commercially, keeping the copyright and NOTICE. Every own source file carries an SPDX header; `tools/spdx_headers.py --check` and the tests keep it that way. Contributions are accepted under the same license with a DCO sign-off (CONTRIBUTING.md).

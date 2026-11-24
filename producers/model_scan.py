@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G6 evidence: ModelScan over the admitted model directory.
 
 ModelScan exits 0 (scanned, no issues), 1 (issues found), 2 (scan failed),

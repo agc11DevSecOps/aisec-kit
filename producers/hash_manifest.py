@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Recompute hashes of reviewed prompts, skills, policies, and tool descriptors (G7).
 
 Reads a reviewed-artifacts manifest (path, sha256, reviewed), adds

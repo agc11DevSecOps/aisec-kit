@@ -1,0 +1,111 @@
+# Quick start
+
+From nothing to the PR gates running on a laptop and in GitHub Actions. Every step
+ends with a check, so a problem shows up where it happens, not three steps later as
+an "evidence file not found".
+
+## 1. What you need
+
+| Requirement | Why | Check |
+| --- | --- | --- |
+| Linux x86_64 (or WSL2) | The pinned binaries (Opengrep, OSV-Scanner, agentgateway) are published for it | `uname -sm` |
+| **Python 3.12** | Every `requirements-*-lock.txt` is compiled for 3.12, as in CI | `python3.12 --version` |
+| `python3.12-venv` | To create the tool environment | `python3.12 -m venv --help` |
+| git, network access to PyPI and GitHub Releases | Installs are hash-pinned downloads | `git --version` |
+
+Ubuntu 22.04 ships Python 3.10 as `python3`. That is not enough: the lock files pin
+versions that need 3.11 or later, and pip on 3.10 reports them as "No matching
+distribution". Install 3.12 next to it (`sudo apt install python3.12 python3.12-venv`,
+from the deadsnakes PPA on 22.04) and always name it: `python3.12`, never `python3`.
+
+## 2. Set up the tool environment (once per machine)
+
+```bash
+python3.12 <kit>/tools/bootstrap.py --repo /path/to/your/repo
+```
+
+It creates `~/.venvs/aisec-tools`, installs the tools from the lock file with
+`--require-hashes`, installs Opengrep and OSV-Scanner after checking their SHA-256,
+writes the repository's pre-commit hook, and ends with `aisec.py doctor`. Add
+`--profiles own-models` if you scan your own models (adds ModelScan and model-signing).
+
+Check:
+
+```bash
+~/.venvs/aisec-tools/bin/python <kit>/aisec.py doctor --root /path/to/your/repo
+```
+
+Every line must read `ok` or `skip` (a gate that does not apply to this repository,
+for example `zizmor` without `.github/workflows`). `missing` lines print their fix.
+
+## 3. Declare the repository
+
+```bash
+cp -r <kit>/examples/dot-aisec /path/to/your/repo/.aisec
+```
+
+Then, in `.aisec/`:
+
+- `profiles.json`: which profiles apply (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`).
+  Profile gates only run when declared, and then their evidence is mandatory.
+- `agents.manifest.json`: your agents, for G10 (Rule of Two).
+- `vars.json`: `{"requirements": "requirements.txt"}` so G3 audits your dependencies.
+- `mcp-gateway.json`, `mcp.allowlist.json`: only with the `mcp-agent` profile.
+
+Keep the kit's policy unless you need exclusions. A `.aisec/policy.json` of your own
+must still contain every enforcing gate of the kit, or list it in `disabled_gates` with
+a reason; otherwise the run reports it as `NOT IN POLICY` and blocks.
+
+## 4. First run
+
+```bash
+source ~/.venvs/aisec-tools/bin/activate
+python <kit>/aisec.py run --stage pr --root /path/to/your/repo
+```
+
+Exit code `0` passed, `1` a blocking gate failed, `2` configuration error. The report
+is `reports/aisec/report-pr.json`. Triage the first findings: fix them, exclude
+intentionally vulnerable fixtures by path in `.aisec/policy.json`, audit secret
+false positives with `detect-secrets audit .secrets.baseline`, or record an
+exception, which expires and needs an approver other than its owner.
+
+From now on every `git commit` runs the doctor, the kit's tests and the PR gates.
+Skip once, deliberately, with `git commit --no-verify`.
+
+## 5. GitHub Actions
+
+```yaml
+permissions:
+  contents: read
+jobs:
+  aisec:
+    uses: <owner>/aisec-kit/.github/workflows/aisec-kit.yml@<40-char-sha>
+    with:
+      kit_repository: "<owner>/aisec-kit"
+      kit_ref: "<the same 40-char-sha>"
+      requirements: "requirements.txt"
+    secrets:
+      kit_token: ${{ secrets.AISEC_KIT_TOKEN }}   # only while the kit repository is private
+```
+
+- Pin the kit by commit SHA, in both places. Branches and tags are refused.
+- A private kit needs `kit_token`: a fine-grained token with *Contents: read* on the kit
+  repository only, stored as a secret in the calling repository.
+- The job installs the same lock file and binaries as `bootstrap.py`, on `ubuntu-24.04`
+  with Python 3.12, so a green laptop run predicts a green CI run.
+- Make the check required (branch protection or a ruleset) so a red gate blocks the merge.
+- `run_evaluation: true` adds the evaluation stage on a self-hosted runner labelled
+  `ai-eval`. It never runs on pull requests.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `No matching distribution found for filelock==…` (or any pinned package) | pip running on Python 3.10 or older | Rebuild the environment with `python3.12 tools/bootstrap.py` |
+| `ModuleNotFoundError: No module named 'yaml'` in the tests | Another project's virtual environment is active | `deactivate`; the hook does not need any activated environment |
+| `G0-pipeline: evidence file not found` | `zizmor` was not installed where the gates ran | `aisec.py doctor` names the missing tool and its fix |
+| `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | `rm -rf ~/.venvs/aisec-tools && python3.12 tools/bootstrap.py --repo .` |
+| `bootstrap: … exists and is not the aisec hook` | The repository already has a pre-commit hook | Chain it yourself, or `--force` to replace it |
+| `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |
+| `kit_ref must be a 40-character commit SHA` | A branch or tag was given | Use the commit SHA |
+| Checkout of the kit fails in CI | Private kit without `kit_token` | Add the secret as in section 5 |

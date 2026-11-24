@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G9 evidence: AgentDojo against a local agent, with an optional defence on tool results.
 
 AgentDojo (ETH Zurich, NeurIPS 2024) gives an agent realistic tasks with tools (bank

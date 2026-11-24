@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic tests for the security-gate engine.
 
 Real-format fixtures (Bandit 1.9.4, detect-secrets 1.5.0, pip-audit 2.10.1)

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """aisec - portable security pipeline for LLM and agent workflows.
 
 One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins:
@@ -6,6 +8,7 @@ One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins:
     aisec.py plan --stage pr                 show what would run
     aisec.py run  --stage pr                 produce evidence, then evaluate the gates
     aisec.py run  --stage evaluation --profiles llm-app,mcp-agent
+    aisec.py doctor [--stage pr]             check Python and every tool the stage needs
 
 Each step is a fixed argument list (no shell) that writes one evidence file. A
 tool that is missing, fails or times out simply leaves no valid evidence, and
@@ -76,6 +79,60 @@ def substitute(value: str, variables: dict[str, str]) -> str:
 
 
 KNOWN_PROFILES = {"llm-app", "mcp-agent", "coding-agent", "own-models"}
+LOCK_PYTHON = "3.12"  # every requirements-*-lock.txt is compiled for this version (see their headers)
+BINARY_TOOLS = {"osv-scanner", "opengrep", "agentgateway"}  # installed by tools/install_binary.py
+
+
+def use_own_bin_dir() -> None:
+    """Put the interpreter's own bin directory first on PATH.
+
+    The kit's Python tools (zizmor, pip-audit, bandit, detect-secrets) live next to the
+    interpreter of the environment they were installed into. Running that interpreter by
+    path, as the pre-commit hook and CI do, then finds them without activating anything.
+    """
+    own = str(Path(sys.executable).parent)
+    if os.environ.get("PATH", "").split(os.pathsep)[:1] != [own]:
+        os.environ["PATH"] = own + os.pathsep + os.environ.get("PATH", "")
+
+
+def doctor(steps: list[dict], variables: dict[str, str]) -> list[tuple[str, str, str]]:
+    """Return (check, status, fix) rows; status is "ok", "missing" or "skip"."""
+    rows = []
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if version == LOCK_PYTHON:
+        rows.append((f"Python {version} ({sys.executable})", "ok", ""))
+    else:
+        rows.append((f"Python {version} ({sys.executable})", "missing",
+                     f"the lock files are for Python {LOCK_PYTHON}: python{LOCK_PYTHON} tools/bootstrap.py"))
+    try:
+        import yaml  # noqa: F401 - only checking that it imports
+        rows.append(("PyYAML", "ok", ""))
+    except ImportError:
+        rows.append(("PyYAML", "missing", "pip install --require-hashes -r requirements-tools-lock.txt"))
+    seen = set()
+    for step in steps:
+        if step["_skip"]:
+            rows.append((f"{step['id']}: not applicable here ({step['_skip']})", "skip", ""))
+            continue
+        first = substitute(step["argv"][0], variables)
+        tools = ([] if first == sys.executable or first.startswith("{") else [first]) + step.get("requires_tools", [])
+        for tool in tools:
+            if tool in seen:
+                continue
+            seen.add(tool)
+            rows.append(_tool_row(tool))
+    return rows
+
+
+def _tool_row(tool: str) -> tuple[str, str, str]:
+    found = shutil.which(tool)
+    if found:
+        return (f"{tool} ({found})", "ok", "")
+    if tool in BINARY_TOOLS:
+        return (tool, "missing", f"python3 tools/install_binary.py {tool} --dest <venv>/bin")
+    if tool in ("modelscan", "model_signing"):
+        return (tool, "missing", "pip install --require-hashes -r requirements-model-tools-lock.txt")
+    return (tool, "missing", "pip install --require-hashes -r requirements-tools-lock.txt")
 
 
 def select_steps(config: dict, stage: str, profiles: set[str], root: Path, variables: dict[str, str]) -> list[dict]:
@@ -167,8 +224,8 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["plan", "run", "evaluate"])
-    parser.add_argument("--stage", choices=STAGES, required=True)
+    parser.add_argument("command", choices=["plan", "run", "evaluate", "doctor"])
+    parser.add_argument("--stage", choices=STAGES, help="required except for doctor (default pr)")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository under test")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--policy", type=Path)
@@ -178,6 +235,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", type=Path, help="append the Markdown summary here")
     parser.add_argument("--today", help="override today's date for reproducible runs")
     args = parser.parse_args(argv)
+    if args.stage is None:
+        if args.command != "doctor":
+            parser.error("--stage is required")
+        args.stage = "pr"
+    use_own_bin_dir()
 
     root = args.root.resolve()
     local = root / ".aisec"
@@ -218,6 +280,15 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, gate_engine.PolicyError, ValueError) as error:
         print(f"aisec configuration error: {error}", file=sys.stderr)
         return 2
+
+    if args.command == "doctor":
+        rows = doctor(steps, variables)
+        for check, status, fix in rows:
+            print(f"[{status:<7}] {check}" + (f"\n          fix: {fix}" if fix else ""))
+        bad = [r for r in rows if r[1] == "missing"]
+        print(f"aisec doctor: stage {args.stage}: " + (f"{len(bad)} missing; the gates would fail closed on them"
+                                                       if bad else "ready"))
+        return 1 if bad else 0
 
     if args.command == "plan":
         for step in steps:

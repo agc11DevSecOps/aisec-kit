@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G8 companion: has the injection classifier changed its scores on fixed texts?
 
 Why: on 2026-11-16, upgrading transformers 4 -> 5 made AutoTokenizer build a

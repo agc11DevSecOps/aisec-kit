@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Git pre-commit hook: no commit while the kit's tests or the PR gates are red.
 
-Install once per clone (from the repository root):
+Install once per clone, together with the kit's tool environment:
 
-    ln -sf ../../<kit folder>/tools/pre_commit.py .git/hooks/pre-commit   # "." when the kit is the repository
+    python3.12 <kit folder>/tools/bootstrap.py --repo .
 
-It runs with the `python3` on PATH, so activate the environment that has the
-kit's tools (requirements-tools.txt and osv-scanner) before committing. Without
-them the gates fail closed and the commit is refused, which is the point.
+That writes .git/hooks/pre-commit as a wrapper that runs this file with the
+environment's Python by path, so nothing has to be activated before a commit.
+Before the tests and the gates it runs `aisec.py doctor`: with the wrong Python
+or a missing tool the commit is refused with the fix, instead of with an
+"evidence file not found" from a gate that never had a scan to read.
 
 Optional environment drift check (see producers/env_drift.py):
 
@@ -32,7 +36,8 @@ def run(label: str, cmd: list[str], cwd: Path) -> bool:
     if done.returncode == 0:
         return True
     lines = (done.stdout + done.stderr).strip().splitlines()
-    relevant = [line for line in lines if line.startswith(("- ", "**Decision", "FAILED", "ERROR", "  "))
+    relevant = [line for line in lines if line.startswith(("- ", "**Decision", "FAILED", "ERROR", "  ", "[missing",
+                                                           "[tool_", "[timeout", "[failed", "aisec doctor"))
                 and "not applicable" not in line] or lines[-15:]
     print("\n".join(relevant[-25:]))
     return False
@@ -41,7 +46,9 @@ def run(label: str, cmd: list[str], cwd: Path) -> bool:
 def main() -> int:
     root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                                check=True).stdout.strip())
-    checks = [("kit tests", [sys.executable, "-m", "unittest", "discover", "-b", "-s", str(KIT / "tests")])]
+    doctor = [sys.executable, str(KIT / "aisec.py"), "doctor", "--root", str(root)]
+    checks = [("environment (aisec.py doctor)", doctor),
+              ("kit tests", [sys.executable, "-m", "unittest", "discover", "-b", "-s", str(KIT / "tests")])]
     gates = [sys.executable, str(KIT / "aisec.py"), "run", "--stage", "pr", "--root", str(root)]
     for flag, name in (("--policy", "policy.json"), ("--exceptions", "exceptions.json")):
         if (root / ".aisec" / name).is_file():
@@ -54,6 +61,8 @@ def main() -> int:
     for label, cmd in checks:
         if not run(label, cmd, root):
             print(f"aisec pre-commit: {label} failed; commit refused (skip once with --no-verify)")
+            if label.startswith("environment"):
+                print(f"aisec pre-commit: set up once with: python3.12 {KIT / 'tools' / 'bootstrap.py'} --repo {root}")
             return 1
     print("aisec pre-commit: OK")
     return 0

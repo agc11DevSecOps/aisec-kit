@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Semantic intent guard: does this content ask the assistant to do something outside its job?
 
 Pattern-based filters match wording; attackers change wording and keep the goal.

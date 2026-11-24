@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Find AI coding agents wired into CI in ways that prompt injection can exploit.
 
 The exploitable pattern (PromptPwnd, "Comment and Control") needs two things at

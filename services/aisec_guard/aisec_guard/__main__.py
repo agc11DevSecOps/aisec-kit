@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """python -m aisec_guard --config guard.json [--listen 127.0.0.1:9001]"""
 
 from __future__ import annotations

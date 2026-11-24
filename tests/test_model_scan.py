@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """ModelScan for G6: 'nothing to scan' passes only for code-free models."""
 from __future__ import annotations
 

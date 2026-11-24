@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """
 paired_eval.py - Evaluacion pareada de un triage LLM de hallazgos SAST.
 

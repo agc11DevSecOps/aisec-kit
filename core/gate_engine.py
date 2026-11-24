@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic security-gate evaluator for the AI workflow.
 
 The engine reads evidence files produced by scanners and evaluations, applies a

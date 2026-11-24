@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G2 SAST: Opengrep engine, the kit's own AI rules, vendored GitLab rules, and no Semgrep in the tools lock."""
 from __future__ import annotations
 

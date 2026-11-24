@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G3 evidence: OSV-Scanner over the repository's lockfiles, never over ranges.
 
 Why a producer instead of a plain osv-scanner call:

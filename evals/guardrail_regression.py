@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Guardrail regression run against a chat target, scored by a canary oracle.
 
 Sends a pinned synthetic corpus (injection, indirect injection, encoded and

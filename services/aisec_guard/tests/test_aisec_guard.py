@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """aisec-guard tests: result cleaning, the ExtMcp gRPC contract, fail-closed behaviour, audit log.
 
 No model: the guard is a fake that flags texts carrying a marker. Run from services/aisec_guard:

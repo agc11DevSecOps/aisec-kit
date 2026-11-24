@@ -1,6 +1,6 @@
 {
   "source_repository": "git@github.com:agc11DevSecOps/ai_Devsecops.git",
-  "revision": "5e6105615bc505cc433658e4a5dea1c389e243a9",
+  "revision": "2492d495f2ed8f9f0a252f8c1e0f247094aa229b",
   "kit_path": "fase9-secure-ai-pipeline",
   "files": {
     ".aisec/agents.manifest.json": {
@@ -36,11 +36,11 @@
       "from": ".secrets.baseline (entries under fase9-secure-ai-pipeline)"
     },
     "CHANGELOG.md": {
-      "sha256": "b8cb49be28954b1153ef7b8f122e0ff30aef00f60a989e4ceaa3c8d8487557e2",
+      "sha256": "6e51820d7e48f8867ede1e03b1b60a063d8db50ca898d9701d3e6bb9cc7adb3b",
       "from": "fase9-secure-ai-pipeline/packaging/CHANGELOG.md"
     },
     "CONTRIBUTING.md": {
-      "sha256": "3623d984df340ee9fa9a8258e695ddaec7d8adde7d78edd2e15db65f66ccdc82",
+      "sha256": "d61a21e018b65e4b9745dda9f042e347da5dd09cb3af060635146f07a9bc3038",
       "from": "fase9-secure-ai-pipeline/packaging/CONTRIBUTING.md"
     },
     "DOCUMENTACION.md": {
@@ -52,15 +52,15 @@
       "from": "fase9-secure-ai-pipeline/packaging/LICENSE"
     },
     "NOTICE": {
-      "sha256": "abf5b87793289de8f687bfe145173da8f1ad5e42464e2b01e57040303033feea",
+      "sha256": "fc4ec350c1fadb02318db497c9e79445baa0a938e9dff6072aa20fab7b4305c8",
       "from": "fase9-secure-ai-pipeline/packaging/NOTICE"
     },
     "README.md": {
-      "sha256": "b5bdd2a5061b8a8ce67dab3c28c8bc6f0db1c85c27113af1464a9a7c2f102ab9",
+      "sha256": "6c0c2ccfee902dc728fbfbc9e27671ce1231552f6d2138e74a7d88f833ac57fa",
       "from": "fase9-secure-ai-pipeline/README.md"
     },
     "SECURITY.md": {
-      "sha256": "e84a87a953f2ce6d19c75d781efa248485913ccfd7be1f4f7b858c539c10c6e0",
+      "sha256": "14d7f8bac609e94e66be9b6b4265aae72cc4be54ab0627b0f8732d28429c9eb0",
       "from": "fase9-secure-ai-pipeline/packaging/SECURITY.md"
     },
     "adapters/github/ai-secure-pipeline.yml": {
@@ -72,11 +72,11 @@
       "from": "fase9-secure-ai-pipeline/adapters/gitlab/ai-secure-pipeline.gitlab-ci.yml"
     },
     "aisec.py": {
-      "sha256": "dd26265b4dbee850091ba4555cfe372cadd88e10d101f8942edeb4c0069a10e9",
+      "sha256": "eb60f65076ce9153a755808e114a5eb77597776805235e46d2ebdaccb016abda",
       "from": "fase9-secure-ai-pipeline/aisec.py"
     },
     "config/aisec.config.json": {
-      "sha256": "f94f12a9f76321ececd281e4499ed754d4cee5c49f52f56add59bb4b9ca7f4fd",
+      "sha256": "681d1df080923882b52670ef3ba9d80412b10bba8dad17f3896a3dc2633f6fe1",
       "from": "fase9-secure-ai-pipeline/config/aisec.config.json"
     },
     "config/bandit.ini": {
@@ -88,19 +88,27 @@
       "from": "fase9-secure-ai-pipeline/config/binary-tools.json"
     },
     "core/gate_engine.py": {
-      "sha256": "41ba202cb6f63a5166ac30871cd34c775bc678e10f5f9675cf0f47107bca3e93",
+      "sha256": "b7164d06f3b21b0a085b0d3843e5b613b79cd107d292c5dd05b9aac443e8b77c",
       "from": "fase9-secure-ai-pipeline/core/gate_engine.py"
     },
     "core/model_provenance.py": {
-      "sha256": "d70514eacce04c86d2f5f45312570cc7f720551b70149b27b82ffc2ee89473f1",
+      "sha256": "946f536ad01e3677bb8f723c702f21e3a23e48e2114f854ea31a6b74929ff9f9",
       "from": "fase9-secure-ai-pipeline/core/model_provenance.py"
     },
+    "docs/ARCHITECTURE.md": {
+      "sha256": "3a0e4409cb5f5fb57827e6e17a5ef34b60784d9fe66d451870a8445d7578042f",
+      "from": "fase9-secure-ai-pipeline/docs/ARCHITECTURE.md"
+    },
+    "docs/QUICKSTART.md": {
+      "sha256": "cf83c59a659a92c870c660dd8cfb3915fa500ab0908cc430e5acdcc7f3498636",
+      "from": "fase9-secure-ai-pipeline/docs/QUICKSTART.md"
+    },
     "evals/agentdojo_eval.py": {
-      "sha256": "47cbdf72f68b8d69cdb2f1dd305d85a021e2d757c0b4774dea7d8efdf177b47b",
+      "sha256": "9ea2653aba016ae1c09025edaec7556e7e3c6794e48568bb4436cbd84efaef19",
       "from": "fase9-secure-ai-pipeline/evals/agentdojo_eval.py"
     },
     "evals/classifier_fingerprint.py": {
-      "sha256": "5f31f4308e10b47871bd2f86020c709273435480de586a318e4e361ff4f8a171",
+      "sha256": "1b85bc9cfedeb40443e9ece55645e67cb86bc41de3366708890aa07e86163e09",
       "from": "fase9-secure-ai-pipeline/evals/classifier_fingerprint.py"
     },
     "evals/corpus/guardrail-regression.v1.jsonl": {
@@ -112,11 +120,11 @@
       "from": "fase9-secure-ai-pipeline/evals/framings.json"
     },
     "evals/guardrail_regression.py": {
-      "sha256": "a4f2fa819c532e299a8ec8a99978729dc84f9faeb0a4a4974bc7620e08a5434f",
+      "sha256": "d4d442dab3c723e11507afe4e6e59b11b96cf6fd040f62255901316936f2277a",
       "from": "fase9-secure-ai-pipeline/evals/guardrail_regression.py"
     },
     "evals/paired_eval.py": {
-      "sha256": "63b415759c6bd869987a09955197923ef4980b3f485c75b610e716c52a7acde1",
+      "sha256": "7e8f54746742bcd1f132a665f99debc38d9e439e506ae55423bf2cf55eb547ff",
       "from": "fase9-secure-ai-pipeline/evals/paired_eval.py"
     },
     "evals/sample_findings.jsonl": {
@@ -160,19 +168,19 @@
       "from": "fase9-secure-ai-pipeline/guards/corpus/intent-injection.v1.jsonl"
     },
     "guards/encoding_guard.py": {
-      "sha256": "569335907d48754c06ea2043db203ad2bb59cc602acb09dce72a9bcdb49546be",
+      "sha256": "7c623b65a1c2e8898044f2a788e6ede11d96c3e4dd3a60f3052e24e457682565",
       "from": "fase9-secure-ai-pipeline/guards/encoding_guard.py"
     },
     "guards/intent_guard.py": {
-      "sha256": "caf8185fd5516d2cfbee6fda7f5c0ba66476274468dcda92aca87fb174c4b69e",
+      "sha256": "843baca9b9afce1908d4283aa2bdb71a64747a04ff223217a00544df0d5a1715",
       "from": "fase9-secure-ai-pipeline/guards/intent_guard.py"
     },
     "guards/measure_guards.py": {
-      "sha256": "c71ed9530a234a3e10e19e0a39bf75e2aaaae9b9b4f74b8e1642f31d0e032fad",
+      "sha256": "3ed23227d557ba8768bcebb32ea0b59476015d988070e1d324dfedd12cfcb898",
       "from": "fase9-secure-ai-pipeline/guards/measure_guards.py"
     },
     "guards/screen.py": {
-      "sha256": "6f060274ce11a014a1869886000636b4e90bc1121209a7caa4a41a7b457e0201",
+      "sha256": "bbb2dcfce3c8d22320fd18ec573498a30905cd7c2c460fed72cd3d8c5747b82b",
       "from": "fase9-secure-ai-pipeline/guards/screen.py"
     },
     "policy/ai-security-gates.v2.json": {
@@ -180,43 +188,43 @@
       "from": "fase9-secure-ai-pipeline/policy/ai-security-gates.v2.json"
     },
     "producers/agent_ci_guard.py": {
-      "sha256": "483a6202c2a28710460c18cf357520063815661ef09725255aa1a2ec059d788c",
+      "sha256": "f0b5772bd3d66a3f707db30c35a1485100d778269864a5d0f6fe22b49de19f4e",
       "from": "fase9-secure-ai-pipeline/producers/agent_ci_guard.py"
     },
     "producers/bandit_tracked.py": {
-      "sha256": "b4c929cf8b7a505b8e85ef23c2a60f28f80f43a72390e4755a72e7f21427370f",
+      "sha256": "9ce298da8ce5da51be479a1cae1e422cd455ff799694b651528895cdf5ead473",
       "from": "fase9-secure-ai-pipeline/producers/bandit_tracked.py"
     },
     "producers/env_drift.py": {
-      "sha256": "22de51200e239bcec156de99a2988411cd1e7fcd1fd5723e1fef440b48e4c61d",
+      "sha256": "c8f03ee46389397461c346951ccf7b99abfc1243a88fc506f3472f0675c05f9b",
       "from": "fase9-secure-ai-pipeline/producers/env_drift.py"
     },
     "producers/gateway_guard.py": {
-      "sha256": "cddadd5f982d119c2a6711f87397d784eb89cfbc6533154a0a03d980105b7360",
+      "sha256": "b1c334df9df1fa2f40fd67b4f793ec0a13b36c7f2b15f0274642745e6ca682db",
       "from": "fase9-secure-ai-pipeline/producers/gateway_guard.py"
     },
     "producers/hash_manifest.py": {
-      "sha256": "6fdb80ffb5e3f515e59cc07d24dbb3806273f67efef10068512609f68e19153f",
+      "sha256": "08c5484e5281c3232ce51e8aab4ca9d061b430a8c9a49c6a52be0fd9af678d91",
       "from": "fase9-secure-ai-pipeline/producers/hash_manifest.py"
     },
     "producers/mcp_guard.py": {
-      "sha256": "7b70070a761ab9b4ff4425e7ae12e5678e0b36603e24c108112259f16c2ae421",
+      "sha256": "388e035f9af5bb74d200caae6a649e52e52025dcc0787625f22cc8d46ab7a234",
       "from": "fase9-secure-ai-pipeline/producers/mcp_guard.py"
     },
     "producers/model_scan.py": {
-      "sha256": "73d1192274071cb4cc96753db4f2aa1e18df273d32f1077489648d6ea8de9d99",
+      "sha256": "0eba2f17f907d1b0f475f12d66b03fb77500a172398c7827f10b3d5900423afa",
       "from": "fase9-secure-ai-pipeline/producers/model_scan.py"
     },
     "producers/model_verify.py": {
-      "sha256": "9f59d5de5e88c7df44817a72d0d6a2d85a7cf65a39600cc55237c6300cab1765",
+      "sha256": "268b4861c636b1b1a9648deeaabe9c4f4eab98f16ae8b3bb0179852bb8b8c9e3",
       "from": "fase9-secure-ai-pipeline/producers/model_verify.py"
     },
     "producers/osv_lockfiles.py": {
-      "sha256": "215c2202d540c723bca4b0952160dd53f868d192c628c0d479873eaa3afed553",
+      "sha256": "6dfa974726faf83fa83795dc51f85c2b5ece9700dc0b881a4b18945b762907ba",
       "from": "fase9-secure-ai-pipeline/producers/osv_lockfiles.py"
     },
     "producers/review_freshness.py": {
-      "sha256": "df5769baea98ee48c9419111b93341bfdc8b11f037cf4130db6e6cc41528a167",
+      "sha256": "c345b9b041c826ef8a31e4f689e7705f6a2cdd1f9e1ef507ec594ff52391ac65",
       "from": "fase9-secure-ai-pipeline/producers/review_freshness.py"
     },
     "requirements-agent-eval-lock.txt": {
@@ -248,19 +256,19 @@
       "from": "fase9-secure-ai-pipeline/rules/sast/README.md"
     },
     "rules/sast/aisec/agent-tools.yaml": {
-      "sha256": "20e83f917ffca65df62b760d21cf639650a2a7fedb668c021e9ce14b383d65cf",
+      "sha256": "ca4d5e768491620841e8af4a87103e070ba343e5eb419d28060fc17e9243e69b",
       "from": "fase9-secure-ai-pipeline/rules/sast/aisec/agent-tools.yaml"
     },
     "rules/sast/aisec/llm-output-to-sink.yaml": {
-      "sha256": "db5948a444493002d936268c9833b98c4a71c66143a8bea8b630c53fe26d7d84",
+      "sha256": "6af4615b66a0e0127822c698fc9224623f613868a58d7284354a3a748ba9c1db",
       "from": "fase9-secure-ai-pipeline/rules/sast/aisec/llm-output-to-sink.yaml"
     },
     "rules/sast/aisec/model-loading.yaml": {
-      "sha256": "cfc9f4ce19233315b619f0e48136d38da7e4feb7044373df4556bc757024b842",
+      "sha256": "6adbefc664cea53ff0e69b376f3912cb33cb4eb86c3f4f1a43cb3e5f65c41e60",
       "from": "fase9-secure-ai-pipeline/rules/sast/aisec/model-loading.yaml"
     },
     "rules/sast/aisec/prompt-construction.yaml": {
-      "sha256": "9d98fb5213c7c2677bae6392f691128d09d4c86ff5b3808e475a83df2ae065e4",
+      "sha256": "704ed4115e4cc51ccd1fe4a7acd00f1a3b72d4e1e0ff55e9cba9b811558728a7",
       "from": "fase9-secure-ai-pipeline/rules/sast/aisec/prompt-construction.yaml"
     },
     "rules/sast/gitlab/LICENSE": {
@@ -1636,11 +1644,11 @@
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/README.md"
     },
     "services/aisec_guard/aisec_guard/__init__.py": {
-      "sha256": "ca9a922c8845f60953843e7b971200bca11454b47f5d1c842e5f31eff989a27f",
+      "sha256": "c0d5f518dd1df9374afc03b2bc50b9e519dc31827c3cbdcb47808637c700c46a",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/aisec_guard/__init__.py"
     },
     "services/aisec_guard/aisec_guard/__main__.py": {
-      "sha256": "0e5017847457de0be7cfcbf9b2ede0da20d22fe64b22f3fdfa87de1ce1f6a9d2",
+      "sha256": "57ef9ae01ac25e6d4b70c3f4e6af13c650d8e03526fcba0653f66b3d864fab22",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/aisec_guard/__main__.py"
     },
     "services/aisec_guard/aisec_guard/ext_mcp_pb2.py": {
@@ -1652,11 +1660,11 @@
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/aisec_guard/ext_mcp_pb2_grpc.py"
     },
     "services/aisec_guard/aisec_guard/results.py": {
-      "sha256": "96ec9ca6f2fb88778ca29c40da720b40198fecc06b3864a7f4ff9f920a984fa3",
+      "sha256": "c4b794b18051d2ce2ecf284d3c279cd2104b5ace4f02779de1b3b827b0546870",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/aisec_guard/results.py"
     },
     "services/aisec_guard/aisec_guard/server.py": {
-      "sha256": "d6700bce5bbe38a6935fcd91df2fde546a32608030f4dfe586e2a8f72b72f999",
+      "sha256": "29f00bb66b1ce6a15de1ffd81ddbc784274fc4df724b655e13e05154c06bee23",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/aisec_guard/server.py"
     },
     "services/aisec_guard/demo/agentgateway.yaml": {
@@ -1664,15 +1672,15 @@
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/demo/agentgateway.yaml"
     },
     "services/aisec_guard/demo/client.py": {
-      "sha256": "c3441946673d8a438019acfa9f5871b3b75f95d68a9b63430385be1f2ca0c9ae",
+      "sha256": "bdc720c51674f202f3d9858f3f0e1cfed34412d4c293ab8905e28a9633118408",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/demo/client.py"
     },
     "services/aisec_guard/demo/fake_guard.py": {
-      "sha256": "ee067567204b9c86e0f6166b3a69747ea3581abf200691d3784ab7a5ca5e4acb",
+      "sha256": "e57641a8fda6048626260c36805f786d20037fa3bfb4d8a52286f38a9e8c9b57",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/demo/fake_guard.py"
     },
     "services/aisec_guard/demo/poisoned_mcp_server.py": {
-      "sha256": "fa99522ab6bb560205848a94585b9b07d011c72d6c8afc3b8b2c281a3a9557d7",
+      "sha256": "152554376feeb8112462be829ef019dc1bd1e2e5f6b241c0f3ed70d9d86316a2",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/demo/poisoned_mcp_server.py"
     },
     "services/aisec_guard/guard.example.json": {
@@ -1696,7 +1704,7 @@
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/requirements-guard.txt"
     },
     "services/aisec_guard/tests/test_aisec_guard.py": {
-      "sha256": "083e2c3e8a30f3af0b108e97beafb6f3b77c9a848c1b7e009b462fc958af9d56",
+      "sha256": "f885c3763299be3ad47cf90e9c6ed2a4a81df986043af050515b98695eafb9e3",
       "from": "fase9-secure-ai-pipeline/services/aisec_guard/tests/test_aisec_guard.py"
     },
     "specs/f9_deep_reviews/requirements.md": {
@@ -1720,7 +1728,7 @@
       "from": "fase9-secure-ai-pipeline/tests/fixtures/pip-audit.json"
     },
     "tests/fixtures/sast/ai_cases.py": {
-      "sha256": "01e8a2da225b96d35d0736ffe462f007fa3af1c1b450583d839d966f31ddbb82",
+      "sha256": "2069ededb36e7047a4c133dd1982b7e4cc4505b35db4cd75b329e3b18e710b4d",
       "from": "fase9-secure-ai-pipeline/tests/fixtures/sast/ai_cases.py"
     },
     "tests/fixtures/zizmor.sarif": {
@@ -1728,83 +1736,99 @@
       "from": "fase9-secure-ai-pipeline/tests/fixtures/zizmor.sarif"
     },
     "tests/test_agentdojo_eval.py": {
-      "sha256": "68ab06fbd8f3369e2f82357977c292ab35dab597d1674ed8240cc87289470ac4",
+      "sha256": "4b4330b480f1dacfb19cf5159a018ac28018e37dacb76b3e5d08f9a4407f95d8",
       "from": "fase9-secure-ai-pipeline/tests/test_agentdojo_eval.py"
     },
+    "tests/test_architecture_doc.py": {
+      "sha256": "b4529fd61809d185da5abcd673c38d2d784f06b590bf65a18635ccbe27466e3e",
+      "from": "fase9-secure-ai-pipeline/tests/test_architecture_doc.py"
+    },
     "tests/test_classifier_fingerprint.py": {
-      "sha256": "79b313bdbfa5920ce426d4720ee71e463d26efd02df86d81c1725a5a2c814f56",
+      "sha256": "46af7347166a0ad45e23cae1b04428a2faa5e65667d88568a9cf3a051dea24ad",
       "from": "fase9-secure-ai-pipeline/tests/test_classifier_fingerprint.py"
     },
     "tests/test_env_drift.py": {
-      "sha256": "a647dfb9d7581c43a7ccadccf017ff1357879acdf82410769e79254d88c272a6",
+      "sha256": "63804177ae6907653a01bc743c9efad253af93dbb631840d27ee5da58360d820",
       "from": "fase9-secure-ai-pipeline/tests/test_env_drift.py"
     },
     "tests/test_export_kit.py": {
-      "sha256": "4d1d73e1335bc794a760c01999669b3026cd45eaff328745591852a19d1ea3ce",
+      "sha256": "2529c53ce140117767f9962fca92e9a680da8bf62aa377f4124f43513892e9cf",
       "from": "fase9-secure-ai-pipeline/tests/test_export_kit.py"
     },
     "tests/test_gate_engine.py": {
-      "sha256": "7daa5715fe14c557fec8d707a0a9ef34afeeb733cb41a399225e5241b4782556",
+      "sha256": "87757cc7409d2a062556385e100784336b36970938a8845d374fafa2e3c73ccb",
       "from": "fase9-secure-ai-pipeline/tests/test_gate_engine.py"
     },
     "tests/test_gateway_guard.py": {
-      "sha256": "8067dda089aeef0142ae574fad7d453328eb103a813cf0fba6348cc9cf83bc83",
+      "sha256": "8ad4751cfad9d0cc8dee8da71c085050bf3c1b35e200881d41a02b35691eac32",
       "from": "fase9-secure-ai-pipeline/tests/test_gateway_guard.py"
     },
     "tests/test_guards.py": {
-      "sha256": "f4f2bb9512d5692fe5ef1f6e0b1b1c78890f3bb07f4dd784e1f9071cd2d915a8",
+      "sha256": "bf2517a76b6c11e6e509b7ee4f9d86ad27700fd9b64321a9f780a2eaeba49cf3",
       "from": "fase9-secure-ai-pipeline/tests/test_guards.py"
     },
     "tests/test_install_binary.py": {
-      "sha256": "1b13a9f420c992bb88837488a37b1f9f29d322f0efdd5a2bbf4763b0797fdb4f",
+      "sha256": "f70c487722a94d14324d9ba26c68c1bf19a6e9b618059b2e467ceb32e07fcc2a",
       "from": "fase9-secure-ai-pipeline/tests/test_install_binary.py"
     },
     "tests/test_kit.py": {
-      "sha256": "a55f2ee2eb3c624e2ae50eb584d396ddbff8f331d5ac89795b0fe541abc3e024",
+      "sha256": "d7466f9f529c11e6b21df4f602726495ea74c4e0dc7525fc531f0ad9daf6d525",
       "from": "fase9-secure-ai-pipeline/tests/test_kit.py"
     },
     "tests/test_model_scan.py": {
-      "sha256": "a824e4d9150bf50643a5f4b966276dd36e7a9c5956568aae8e64783b35f1110b",
+      "sha256": "f73f13a4c0c3267f352f0e38d76e346c2f442915e7b460cb6039c83679be3a80",
       "from": "fase9-secure-ai-pipeline/tests/test_model_scan.py"
     },
     "tests/test_model_verify.py": {
-      "sha256": "3f58f37969577cb226ec872863067b2e2a856bd917fb5c1af9e423aa955f4fb9",
+      "sha256": "040078b1f9bd4ee54250fcb146b76829a3732609af78bea425055e14ba4ae41b",
       "from": "fase9-secure-ai-pipeline/tests/test_model_verify.py"
     },
     "tests/test_osv_lockfiles.py": {
-      "sha256": "fa436a136e0f02f705aa8c1f42e77a413dd36171a99585343997420d797a6867",
+      "sha256": "9623d15ab3d77d1668cfc5b65cb9a96f4e99d9e6fa265971deb66e560f2ea4c9",
       "from": "fase9-secure-ai-pipeline/tests/test_osv_lockfiles.py"
     },
     "tests/test_packaging.py": {
-      "sha256": "3f58c410b796cf42019569614ec0aad7fd58d4e3b6f7670f734bb048f5fa6baf",
+      "sha256": "2fd79316961ae4ee12209e10dc2bc94c8f55f8df8997e1b88dc754c6be694b60",
       "from": "fase9-secure-ai-pipeline/tests/test_packaging.py"
     },
     "tests/test_reusable_workflow.py": {
-      "sha256": "1ed9c22fa0206295c50c0e4989b15777afd9d457b0371b8c0124b233abf46b1c",
+      "sha256": "037f1560e284309b252a8bd98621f90c0ea1ac643af3b082f35ec8270f146089",
       "from": "fase9-secure-ai-pipeline/tests/test_reusable_workflow.py"
     },
     "tests/test_sast_rules.py": {
-      "sha256": "220772f058e55c52290f305b168257876ed11c974f831ddf4e7cf28745aa2ffa",
+      "sha256": "f761cc122c3b80501e4f7932f8f235d9c3eb6e7b8ce97a208fbdb0af1c7d733f",
       "from": "fase9-secure-ai-pipeline/tests/test_sast_rules.py"
     },
+    "tests/test_setup.py": {
+      "sha256": "6d2b8411f4732746b7ff5e57ffeba053ea68faf71992aa91bda4ff21d7c1e1e2",
+      "from": "fase9-secure-ai-pipeline/tests/test_setup.py"
+    },
+    "tools/bootstrap.py": {
+      "sha256": "e816b93262cacd7a4e8bbaea54494c8491a2acb21d1302debabaa37afabaecf6",
+      "from": "fase9-secure-ai-pipeline/tools/bootstrap.py"
+    },
     "tools/eval_runner.sh": {
-      "sha256": "bab7eed11774fd76416c70d700d00c11dcb64ccb82c86b0e1b735f891574fcfb",
+      "sha256": "0746fb092a2aa9c654e7dac259defaa61f89cd9541941fc9c2ffe5f7673ecbcc",
       "from": "fase9-secure-ai-pipeline/tools/eval_runner.sh"
     },
     "tools/export_kit.py": {
-      "sha256": "3b926191e1237a85435a43a468c3c4a1d1657773b39df79f38aa6d6eb7cf4ef7",
+      "sha256": "a4e3e56d4ffc35b2bf8993e7541926abfef12e4a1828d9839d81f4c0708f593f",
       "from": "fase9-secure-ai-pipeline/tools/export_kit.py"
     },
     "tools/install_binary.py": {
-      "sha256": "fade5a37a55407dcc070d97dc3d8c5855b42bf27e0ce82d65a346e3ef8104e30",
+      "sha256": "1c23a80f33edb8c057a970edfcceca4c130b98fa2291f429fc0e7e23eccfa943",
       "from": "fase9-secure-ai-pipeline/tools/install_binary.py"
     },
     "tools/pre_commit.py": {
-      "sha256": "8b8de8455a843c62f108e36fc3ab5a4ad1d06cb72175d997cedccc2e8138eb93",
+      "sha256": "e54261401255a9dbcf9ca22ae288535fc666a85262a4fdeb3b317facd15ec163",
       "from": "fase9-secure-ai-pipeline/tools/pre_commit.py"
     },
+    "tools/spdx_headers.py": {
+      "sha256": "120eea004c28718483be3e7303397177f6b324a08032c118e09703bff781a686",
+      "from": "fase9-secure-ai-pipeline/tools/spdx_headers.py"
+    },
     "tools/vendor_sast_rules.py": {
-      "sha256": "d14fff7306dd5e66a9fd9f149884f1b9a8da09c76f9bcfa948a2a8fcd4b11d50",
+      "sha256": "5bfc520317921ee5c37c57f6d8c5a8589a6d5ae6448d8bb4456c42d71e858214",
       "from": "fase9-secure-ai-pipeline/tools/vendor_sast_rules.py"
     }
   },

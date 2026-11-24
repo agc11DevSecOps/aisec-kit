@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """F: the reusable GitHub workflow pins everything and refuses a kit reference that can move."""
 from __future__ import annotations
 

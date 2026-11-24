@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 # Start the self-hosted evaluation runner for ONE job, then leave nothing behind.
 #
 #   <kit folder>/tools/eval_runner.sh     # as your user, inside the repository, with gh logged in

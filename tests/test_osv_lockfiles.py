@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """OSV producer and adapter: lockfiles only, aliases counted once, fail closed."""
 from __future__ import annotations
 

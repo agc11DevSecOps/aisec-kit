@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G9 runner on top of AgentDojo, with a fake agent (skipped where AgentDojo is not installed)."""
 from __future__ import annotations
 

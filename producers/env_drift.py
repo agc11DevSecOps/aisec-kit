@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Local check: does an installed Python environment match its lockfile?
 
 G3 audits the versions a lockfile pins. That says nothing about a developer's

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Install a pinned binary tool after verifying its SHA-256.
 
     python3 tools/install_binary.py osv-scanner --dest ~/.local/bin

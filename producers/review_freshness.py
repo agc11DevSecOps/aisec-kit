@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Decide when an expensive, model-driven review is due: AI threat model, AI pentest.
 
 A threat model or an agentic pentest (Strix) costs tokens, hours and a human

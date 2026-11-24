@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Export the kit from the repository that develops it into a standalone repository tree.
 
     python3 <kit folder>/tools/export_kit.py --out ~/aisec-kit

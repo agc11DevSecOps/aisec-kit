@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """G6 evidence: verify a model's signature now, instead of trusting a recorded result.
 
 Runs `model_signing verify key` on the model directory and writes the signature

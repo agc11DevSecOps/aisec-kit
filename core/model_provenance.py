@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """F1b model provenance, AIBOM and admission decision (standard library only).
 
 The module never loads a model, never downloads anything and never runs a

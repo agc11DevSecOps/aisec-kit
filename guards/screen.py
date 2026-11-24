@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Layered input screening: cheap deterministic checks first, the model last.
 
     encoding guard  ->  classifier on the original and on every decoded view  ->  intent guard

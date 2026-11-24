@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """The files a standalone kit repository needs at its root: license, notices, CI and self-checks."""
 from __future__ import annotations
 
@@ -25,6 +27,23 @@ PINNED = {"apache_2_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e84
 
 
 class PackagingTests(unittest.TestCase):
+    def test_every_own_file_carries_the_copyright_and_license_header(self) -> None:
+        import spdx_headers
+        missing = [p.relative_to(KIT).as_posix() for p in spdx_headers.own_files(KIT)
+                   if not spdx_headers.has_header(p.read_text(encoding="utf-8"))]
+        self.assertEqual(missing, [], "run: python3 tools/spdx_headers.py --apply")
+
+    def test_third_party_files_never_get_our_header(self) -> None:
+        import spdx_headers
+        for rel in ("services/aisec_guard/aisec_guard/ext_mcp_pb2.py", "services/aisec_guard/aisec_guard/ext_mcp_pb2_grpc.py"):
+            self.assertNotIn("Neocupsec", (KIT / rel).read_text(encoding="utf-8"))
+        self.assertFalse([p for p in spdx_headers.own_files(KIT) if "rules/sast/gitlab" in p.as_posix()])
+
+    def test_notice_names_the_holder_and_the_trade_name(self) -> None:
+        notice = packaged("packaging/NOTICE").read_text(encoding="utf-8")
+        self.assertIn("Copyright 2026 Alberto Galán", notice)
+        self.assertIn("Neocupsec", notice)
+
     def test_license_is_the_unmodified_apache_2_text(self) -> None:
         self.assertEqual(hashlib.sha256(packaged("packaging/LICENSE").read_bytes()).hexdigest(), PINNED["apache_2_license_sha256"])
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Copy the MIT-licensed SAST rules from a GitLab sast-rules clone into the kit.
 
     git clone https://gitlab.com/gitlab-org/security-products/sast-rules.git /tmp/sast-rules

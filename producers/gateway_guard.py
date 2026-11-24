@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Check that agents reach their MCP tools only through agentgateway with aisec-guard (G15).
 
 The behaviour evaluation (G9) measures the defence; this producer checks that the defence is

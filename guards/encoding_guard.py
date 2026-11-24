@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic decode-and-rescan guard for hidden or encoded prompt injection.
 
 A text classifier such as Prompt Guard only sees the characters it is given.

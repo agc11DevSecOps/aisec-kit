@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
+# SPDX-License-Identifier: Apache-2.0
 """Tests for the adapters, producers, evaluation runner and CLI added by the kit."""
 
 from __future__ import annotations
