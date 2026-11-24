@@ -66,7 +66,7 @@ Gates without a profile always run. Profile gates run only when the profile is d
 
 ## Quick start
 
-Python 3.12 on Linux x86_64. Full guide and troubleshooting: docs/QUICKSTART.md.
+Python 3.12 on Linux (x86_64, arm64, WSL2) or macOS. Full guide and troubleshooting: docs/QUICKSTART.md.
 
 ```bash
 python3.12 tools/bootstrap.py --repo /path/to/repo   # tools, hook, then aisec.py doctor
@@ -102,9 +102,9 @@ python -m unittest discover -b -s tests    # needs PyYAML only (in the tool envi
 
 ## Verified and not verified
 
-Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
+Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
 
-Not yet verified: the intent guard with a production model, ModelScan and model-signing on third-party models, the GitLab and Jenkins adapters on real runners, and false-positive rates on a corpus of real third-party repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
+Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, the GitLab and Jenkins adapters on real runners, and false-positive rates on a corpus of real third-party repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
 
 ## Limits
 

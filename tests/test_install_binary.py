@@ -60,6 +60,30 @@ class InstallBinaryTests(unittest.TestCase):
         self.assertIn(f"/v{spec['version']}/", asset["url"])
         self.assertRegex(asset["sha256"], r"^[0-9a-f]{64}$")
 
+    def test_gate_binaries_are_pinned_for_every_supported_platform(self) -> None:
+        tools = json.loads((KIT / "config" / "binary-tools.json").read_text())["tools"]
+        expected = {"opengrep": {"linux-x86_64", "linux-aarch64", "darwin-aarch64", "darwin-x86_64"},
+                    "osv-scanner": {"linux-x86_64", "linux-aarch64", "darwin-aarch64", "darwin-x86_64"},
+                    # agentgateway 1.7.0 publishes no Intel macOS build; G15 runs where the agents run.
+                    "agentgateway": {"linux-x86_64", "linux-aarch64", "darwin-aarch64"}}
+        for tool, platforms in expected.items():
+            self.assertEqual(set(tools[tool]["assets"]), platforms, tool)
+            for asset in tools[tool]["assets"].values():
+                self.assertTrue(asset["url"].startswith("https://github.com/"), asset["url"])
+                self.assertIn(f"/v{tools[tool]['version']}/", asset["url"])
+                self.assertRegex(asset["sha256"], r"^[0-9a-f]{64}$")
+        shas = [a["sha256"] for t in tools.values() for a in t["assets"].values()]
+        self.assertEqual(len(shas), len(set(shas)), "two platforms share a checksum: a copy-paste slip")
+
+    def test_platform_keys_match_the_pins(self) -> None:
+        cases = {("Linux", "x86_64"): "linux-x86_64", ("Linux", "aarch64"): "linux-aarch64",
+                 ("Darwin", "arm64"): "darwin-aarch64", ("Darwin", "x86_64"): "darwin-x86_64",
+                 ("Linux", "AMD64"): "linux-x86_64"}
+        for (system, machine), key in cases.items():
+            with mock.patch.object(install_binary.platform, "system", return_value=system), \
+                    mock.patch.object(install_binary.platform, "machine", return_value=machine):
+                self.assertEqual(install_binary.platform_key(), key)
+
 
 if __name__ == "__main__":
     unittest.main()

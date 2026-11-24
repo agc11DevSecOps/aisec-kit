@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,6 +32,47 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install -q --require-hashes -r requirements-tools-lock.txt
           "$RUNNER_TEMP/venv/bin/python" tools/install_binary.py opengrep --dest "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s tests -v
+
+  first-run:
+    # What a new user does, on every platform the kit supports: bootstrap from nothing,
+    # doctor, tests, then the PR gates on a fresh client repository, where a planted
+    # synthetic key must block and clean code must pass. macOS minutes cost 10x on a
+    # private repository, so this runs on main and on demand, not on every pull request.
+    name: First run on ${{ matrix.os }}
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+      - name: Bootstrap and doctor
+        run: python tools/bootstrap.py --venv "$RUNNER_TEMP/venv"
+      - name: Kit tests
+        run: '"$RUNNER_TEMP/venv/bin/python" -m unittest discover -b -s tests'
+      - name: Gates on a fresh client repository
+        run: |
+          set -euo pipefail
+          kit="$PWD"; py="$RUNNER_TEMP/venv/bin/python"; client="$RUNNER_TEMP/client"
+          mkdir "$client" && git -C "$client" init -q
+          printf 'def add(a, b):\n    return a + b\n' > "$client/app.py"
+          git -C "$client" add app.py
+          "$py" "$kit/aisec.py" run --stage pr --root "$client"
+          key="AKIA$("$py" -c "import secrets, string; print(''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(16)))")"
+          printf 'AWS_ACCESS_KEY_ID = "%s"\n' "$key" > "$client/settings.py"
+          git -C "$client" add settings.py
+          status=0; "$py" "$kit/aisec.py" run --stage pr --root "$client" || status=$?
+          [ "$status" -eq 1 ] || { echo "::error::a planted key did not block (exit $status)"; exit 1; }
+          echo "clean code passed, planted key blocked"
 
   gates:
     name: Kit gates on itself

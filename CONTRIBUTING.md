@@ -14,5 +14,9 @@ aisec-kit is maintained by Alberto Galán (Neocupsec). Thank you for helping. Th
 4. **Pin what you add.** Python packages go into a lock file with hashes; binaries into
    `config/binary-tools.json` with their SHA-256; GitHub actions by commit SHA. Third-party
    rules or data need a compatible license and an entry in NOTICE.
+5. **Keep the architecture true.** A change to a gate, a stage, a port, a pinned tool, a
+   platform or a network call updates docs/ARCHITECTURE.md in the same pull request.
+   `tests/test_architecture_doc.py` compares the document with the configuration and fails
+   when they disagree; extend it when you add something the document describes.
 
 Security problems: see SECURITY.md, not the issue tracker.

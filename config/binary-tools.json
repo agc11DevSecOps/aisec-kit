@@ -7,6 +7,18 @@
         "linux-x86_64": {
           "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64",
           "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_arm64",
+          "sha256": "983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81"
+        },
+        "darwin-aarch64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_darwin_arm64",
+          "sha256": "b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_darwin_amd64",
+          "sha256": "b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b"
         }
       }
     },
@@ -16,8 +28,17 @@
         "linux-x86_64": {
           "url": "https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64",
           "sha256": "1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-arm64",
+          "sha256": "85724a15dc9f5179fb6e2fd85b0ba2d4fea56dd289abb8bf8fefadc3bea8b89e"
+        },
+        "darwin-aarch64": {
+          "url": "https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-darwin-arm64",
+          "sha256": "34bfc961d0e459d0f89103100e61730d4b5d8e2151c851d33cd034a126eb2bfe"
         }
-      }
+      },
+      "comment": "No darwin-x86_64 build is published for 1.7.0."
     },
     "opengrep": {
       "version": "2.0.0",
@@ -26,6 +47,18 @@
         "linux-x86_64": {
           "url": "https://github.com/opengrep/opengrep/releases/download/v2.0.0/opengrep_linux_x86",
           "sha256": "37e93f4da5fd04a18c5c1febbdd12f7e98dfccd4d0c9cf2593bcb25eeb462da0"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/opengrep/opengrep/releases/download/v2.0.0/opengrep_linux_aarch64",
+          "sha256": "6257b65423a744b704af2ff9beeb8f222c2f6925236af386b56b031d4c06d6d8"
+        },
+        "darwin-aarch64": {
+          "url": "https://github.com/opengrep/opengrep/releases/download/v2.0.0/opengrep_osx_arm64",
+          "sha256": "b51b3d83f165a2e0934497b8f1b08abb1c3041ef20ef911c97e04cb39af1ad55"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/opengrep/opengrep/releases/download/v2.0.0/opengrep_osx_x86",
+          "sha256": "51d2f918d7aad0afc1426bb4fbf56e32fc70c3ffd5ddb78e32e7d61e51c029a2"
         }
       }
     }

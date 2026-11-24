@@ -38,6 +38,39 @@ class ArchitectureDocTests(unittest.TestCase):
         self.assertIn("{sast_rules}", steps["sast-opengrep"]["argv"])
         self.assertIn("no rule registry is", DOC)
 
+    def test_platform_table_matches_the_first_run_matrix(self) -> None:
+        # packaging/github/... where the kit is developed; .github/... once exported (tools/export_kit.py)
+        ci_path = KIT / "packaging/github/workflows/ci.yml"
+        if not ci_path.is_file():
+            ci_path = KIT / ".github/workflows/ci.yml"
+        ci = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
+        for label in ci["jobs"]["first-run"]["strategy"]["matrix"]["os"]:
+            self.assertIn(f"CI (`{label}`)", DOC, label)
+
+    def test_mcp_client_configs_listed_are_the_ones_g12_reads(self) -> None:
+        import sys
+        sys.path.insert(0, str(KIT / "producers"))
+        import mcp_guard
+        for name in mcp_guard.CONFIG_NAMES | {".cursor/mcp.json", ".vscode/mcp.json"}:
+            self.assertIn(f"`{name}`", DOC, name)
+
+    def test_the_product_needs_no_particular_machine(self) -> None:
+        product, _, reference = DOC.partition("## 13. Reference deployment")
+        self.assertTrue(reference, "the reference deployment section is missing")
+        for lab_only in ("ghrunner", "qwen3", "85 °C", "OpenCode", "clock"):
+            self.assertNotIn(lab_only, product, lab_only)
+            self.assertIn(lab_only, reference, lab_only)
+        self.assertIn("GPU optional", product)
+
+    def test_every_gate_of_the_policy_is_in_its_stage(self) -> None:
+        policy = json.loads((KIT / "policy/ai-security-gates.v2.json").read_text(encoding="utf-8"))
+        rows = {line.split("|")[1].strip().strip("`"): line for line in DOC.splitlines()
+                if line.startswith("| `") and line.count("|") == 4}
+        for gate in policy["gates"]:
+            number = gate["id"].split("-")[0]
+            self.assertIn(gate["stage"], rows, gate["id"])
+            self.assertRegex(rows[gate["stage"]], rf"\b{number}\b", gate["id"])
+
     def test_names_the_holder(self) -> None:
         self.assertIn("Alberto Galán · Neocupsec", DOC)
 

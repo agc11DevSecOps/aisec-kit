@@ -1,6 +1,6 @@
 {
   "source_repository": "git@github.com:agc11DevSecOps/ai_Devsecops.git",
-  "revision": "2492d495f2ed8f9f0a252f8c1e0f247094aa229b",
+  "revision": "09514ee7acad7a76b78ac81994cda55eff7c2ad1",
   "kit_path": "fase9-secure-ai-pipeline",
   "files": {
     ".aisec/agents.manifest.json": {
@@ -24,7 +24,7 @@
       "from": "fase9-secure-ai-pipeline/adapters/github/ai-secure-pipeline.yml"
     },
     ".github/workflows/ci.yml": {
-      "sha256": "980b5169f75128a252157c2518ccf1715e8229add93ad48a92c0630d2da6c653",
+      "sha256": "23b26aa0d6b6bea3b67cc879b37ef9c79a8980ee32fa362bb32dfb47e084e746",
       "from": "fase9-secure-ai-pipeline/packaging/github/workflows/ci.yml"
     },
     ".gitignore": {
@@ -40,7 +40,7 @@
       "from": "fase9-secure-ai-pipeline/packaging/CHANGELOG.md"
     },
     "CONTRIBUTING.md": {
-      "sha256": "d61a21e018b65e4b9745dda9f042e347da5dd09cb3af060635146f07a9bc3038",
+      "sha256": "62836b439bd2743283b13479151dd5d6e2232bb0d2dd13c5a0adbb583e2d074e",
       "from": "fase9-secure-ai-pipeline/packaging/CONTRIBUTING.md"
     },
     "DOCUMENTACION.md": {
@@ -56,7 +56,7 @@
       "from": "fase9-secure-ai-pipeline/packaging/NOTICE"
     },
     "README.md": {
-      "sha256": "6c0c2ccfee902dc728fbfbc9e27671ce1231552f6d2138e74a7d88f833ac57fa",
+      "sha256": "ae64c73d5073987a7235c8388f5b041ca77acd06c30801cdf1d2d6a1d10fe4ef",
       "from": "fase9-secure-ai-pipeline/README.md"
     },
     "SECURITY.md": {
@@ -84,7 +84,7 @@
       "from": "fase9-secure-ai-pipeline/config/bandit.ini"
     },
     "config/binary-tools.json": {
-      "sha256": "d2b3b2ec6096a601ce50257a7b012ca426f43d30bc24d533362174bdc8459882",
+      "sha256": "674345bafb3b9eb1c661cc82534ed0017b214809501acecf2a0f0644c82304a4",
       "from": "fase9-secure-ai-pipeline/config/binary-tools.json"
     },
     "core/gate_engine.py": {
@@ -96,11 +96,11 @@
       "from": "fase9-secure-ai-pipeline/core/model_provenance.py"
     },
     "docs/ARCHITECTURE.md": {
-      "sha256": "3a0e4409cb5f5fb57827e6e17a5ef34b60784d9fe66d451870a8445d7578042f",
+      "sha256": "b1939f3d320710ad6fb4cd52c0635183e8085f81d52d22f16a76d9e96619e3ab",
       "from": "fase9-secure-ai-pipeline/docs/ARCHITECTURE.md"
     },
     "docs/QUICKSTART.md": {
-      "sha256": "cf83c59a659a92c870c660dd8cfb3915fa500ab0908cc430e5acdcc7f3498636",
+      "sha256": "2fd7d9a8277f5598b5bd5a3516eee8afda7de47ace2ea588451cebd57c8ec7bb",
       "from": "fase9-secure-ai-pipeline/docs/QUICKSTART.md"
     },
     "evals/agentdojo_eval.py": {
@@ -1740,7 +1740,7 @@
       "from": "fase9-secure-ai-pipeline/tests/test_agentdojo_eval.py"
     },
     "tests/test_architecture_doc.py": {
-      "sha256": "b4529fd61809d185da5abcd673c38d2d784f06b590bf65a18635ccbe27466e3e",
+      "sha256": "7921d4956c01540cbd473f746e4e6075d1e31ad8e8a425cac9b6ef245900ed3e",
       "from": "fase9-secure-ai-pipeline/tests/test_architecture_doc.py"
     },
     "tests/test_classifier_fingerprint.py": {
@@ -1768,7 +1768,7 @@
       "from": "fase9-secure-ai-pipeline/tests/test_guards.py"
     },
     "tests/test_install_binary.py": {
-      "sha256": "f70c487722a94d14324d9ba26c68c1bf19a6e9b618059b2e467ceb32e07fcc2a",
+      "sha256": "5a6eae5a356b6a61351b568f52be946e9f7282a2210d777b09ee00149ef3e098",
       "from": "fase9-secure-ai-pipeline/tests/test_install_binary.py"
     },
     "tests/test_kit.py": {
@@ -1788,7 +1788,7 @@
       "from": "fase9-secure-ai-pipeline/tests/test_osv_lockfiles.py"
     },
     "tests/test_packaging.py": {
-      "sha256": "2fd79316961ae4ee12209e10dc2bc94c8f55f8df8997e1b88dc754c6be694b60",
+      "sha256": "766edc008cd3060ef879095c1c58fdcd5a4797a0010517f150845cc95c0a4bbd",
       "from": "fase9-secure-ai-pipeline/tests/test_packaging.py"
     },
     "tests/test_reusable_workflow.py": {

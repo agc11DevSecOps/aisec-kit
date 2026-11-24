@@ -67,6 +67,19 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(gates["with"]["kit_path"], ".")
         self.assertIn("unittest discover -s tests", ci["jobs"]["tests"]["steps"][-1]["run"])
 
+    def test_first_run_is_proven_on_every_supported_platform(self) -> None:
+        ci = yaml.safe_load(packaged("packaging/github/workflows/ci.yml").read_text(encoding="utf-8"))
+        job = ci["jobs"]["first-run"]
+        self.assertEqual(set(job["strategy"]["matrix"]["os"]),
+                         {"ubuntu-24.04", "ubuntu-24.04-arm", "macos-15", "macos-15-intel"})
+        self.assertFalse(job["strategy"]["fail-fast"])
+        self.assertEqual(job["if"], "github.event_name != 'pull_request'")
+        runs = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("tools/bootstrap.py", runs)
+        self.assertIn("unittest discover", runs)
+        self.assertIn('[ "$status" -eq 1 ]', runs)  # the planted key must block, not merely run
+        self.assertIn("workflow_dispatch", ci[True] if True in ci else ci["on"])
+
     def test_every_action_in_ci_is_pinned_by_sha(self) -> None:
         text = packaged("packaging/github/workflows/ci.yml").read_text(encoding="utf-8")
         refs = re.findall(r"(?m)^\s*(?:- )?uses:\s*([^\s#]+)", text)

@@ -8,7 +8,7 @@ an "evidence file not found".
 
 | Requirement | Why | Check |
 | --- | --- | --- |
-| Linux x86_64 (or WSL2) | The pinned binaries (Opengrep, OSV-Scanner, agentgateway) are published for it | `uname -sm` |
+| Linux x86_64 or arm64 (WSL2 on Windows), or macOS (Apple silicon or Intel) | The pinned binaries (Opengrep, OSV-Scanner) exist for these; the kit's CI proves each one on every push (docs/ARCHITECTURE.md, section 4) | `uname -sm` |
 | **Python 3.12** | Every `requirements-*-lock.txt` is compiled for 3.12, as in CI | `python3.12 --version` |
 | `python3.12-venv` | To create the tool environment | `python3.12 -m venv --help` |
 | git, network access to PyPI and GitHub Releases | Installs are hash-pinned downloads | `git --version` |
@@ -17,6 +17,7 @@ Ubuntu 22.04 ships Python 3.10 as `python3`. That is not enough: the lock files 
 versions that need 3.11 or later, and pip on 3.10 reports them as "No matching
 distribution". Install 3.12 next to it (`sudo apt install python3.12 python3.12-venv`,
 from the deadsnakes PPA on 22.04) and always name it: `python3.12`, never `python3`.
+On macOS: `brew install python@3.12`, or the installer from python.org.
 
 ## 2. Set up the tool environment (once per machine)
 
