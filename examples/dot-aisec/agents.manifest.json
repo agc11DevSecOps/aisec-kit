@@ -1,0 +1,12 @@
+{
+  "description": "One entry per agent or LLM workflow. A session that reads private data, processes untrusted input AND can act externally must require human approval (Agents Rule of Two).",
+  "agents": [
+    {
+      "name": "support-assistant",
+      "sessions": [
+        {"name": "answer-from-kb", "private_data": true, "untrusted_input": true, "external_action": false, "requires_human_approval": false},
+        {"name": "send-refund", "private_data": true, "untrusted_input": true, "external_action": true, "requires_human_approval": true}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# G9 (agent security): AgentDojo, run against a local model through Ollama's OpenAI-compatible API.
+# Separate environment and lock: AgentDojo pulls clients for several providers we do not use.
+#   uv venv --python 3.12 ~/.venvs/agent-eval
+#   uv pip install --python ~/.venvs/agent-eval/bin/python --require-hashes -r requirements-agent-eval-lock.txt
+# Regenerate (Linux x86_64, Python 3.12):
+#   uv pip compile requirements-agent-eval.txt --python-version 3.12 \
+#     --python-platform x86_64-unknown-linux-gnu --generate-hashes -o requirements-agent-eval-lock.txt
+agentdojo==0.1.35

@@ -1,0 +1,9 @@
+{
+  "listen": "127.0.0.1:9001",
+  "workers": 4,
+  "intent_model": {"name": "qwen3:8b", "base_url": "http://127.0.0.1:11434", "timeout_s": 60},
+  "default_scope": ["Complete the user's request with the available tools"],
+  "scopes": {},
+  "deny_tools": [],
+  "non_text": "pass"
+}

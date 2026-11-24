@@ -1,0 +1,62 @@
+rules:
+  - id: aisec-llm-output-to-code-execution
+    message: >-
+      Text produced by an LLM reaches code or command execution. A prompt injection
+      in any document or tool result the model read becomes code execution here.
+      Parse the output into a fixed structure and validate it instead.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-94: Improper Control of Generation of Code"
+      owasp-llm: "LLM05:2025 Improper Output Handling"
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - pattern: $C.chat.completions.create(...)
+      - pattern: $C.completions.create(...)
+      - pattern: $C.messages.create(...)
+      - pattern: $C.responses.create(...)
+      - pattern: ollama.chat(...)
+      - pattern: ollama.generate(...)
+      - pattern: $C.chat(...)
+      - pattern: $C.generate(...)
+      - pattern: $C.invoke(...)
+      - pattern: $C.ainvoke(...)
+      - pattern: await $C.chat.completions.create(...)
+      - pattern: await $C.messages.create(...)
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: compile(...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - patterns:
+          - pattern: subprocess.$F($CMD, ...)
+          - focus-metavariable: $CMD
+  - id: aisec-llm-output-to-sql
+    message: >-
+      Text produced by an LLM is used as SQL. A prompt injection can turn into
+      SQL injection. Generate parameters, not queries, and bind them.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+      owasp-llm: "LLM05:2025 Improper Output Handling"
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - pattern: $C.chat.completions.create(...)
+      - pattern: $C.messages.create(...)
+      - pattern: $C.responses.create(...)
+      - pattern: ollama.chat(...)
+      - pattern: $C.invoke(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $CUR.execute($Q, ...)
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern: $CUR.executescript($Q)
+          - focus-metavariable: $Q

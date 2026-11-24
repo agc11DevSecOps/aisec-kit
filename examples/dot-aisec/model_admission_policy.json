@@ -1,0 +1,13 @@
+{
+  "policy_version": "2026.11.0",
+  "description": "F1b admission policy. Publishers and models are exact allow-lists; revisions are commit SHAs, never branch names. The signer below is an EXAMPLE pipeline identity (workflow not created yet): replace it with the exact identity and OIDC issuer used when signing with model-signing.",
+  "approved_publishers": ["meta-llama", "google-bert", "ibm-granite"],
+  "approved_models": [
+    {"model_id": "meta-llama/Llama-Prompt-Guard-2-86M", "revision": "a8ded8e697ce7c355e395a0df51f94adb4a2fd27"}
+  ],
+  "signer": {
+    "identity": "https://github.com/agc11DevSecOps/ai-security-engineering-lab/.github/workflows/model-admission.yml@refs/heads/main",
+    "issuer": "https://token.actions.githubusercontent.com"
+  },
+  "min_completeness": 100
+}

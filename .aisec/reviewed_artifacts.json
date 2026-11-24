@@ -1,0 +1,4 @@
+{
+  "description": "Instrucciones de agentes, skills y calibraciones que cambian el comportamiento de un modelo. Cambiar uno exige revisarlo y volver a fijarlo en el mismo PR: python3 fase9-secure-ai-pipeline/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update",
+  "artifacts": []
+}

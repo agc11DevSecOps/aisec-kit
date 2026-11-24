@@ -1,0 +1,160 @@
+# Reusable workflow: the AI security gates for any repository, with one `uses:` line.
+#
+#   permissions:
+#     contents: read
+#   jobs:
+#     aisec:
+#       uses: <owner>/<kit-repo>/.github/workflows/aisec-kit.yml@<40-char-sha>
+#       with:
+#         kit_repository: "<owner>/<kit-repo>"
+#         kit_ref: "<the same 40-char-sha>"
+#         kit_path: "."              # folder of the kit inside that repository
+#         profiles: ""               # empty: read .aisec/profiles.json of the calling repository
+#         requirements: "requirements.txt"
+#       secrets:
+#         kit_token: ${{ secrets.AISEC_KIT_TOKEN }}   # only if the kit repository is private
+#
+# Copy this file to .github/workflows/aisec-kit.yml in the repository that hosts the kit.
+# All logic lives in aisec.py; this file checks out the kit at a commit SHA, installs
+# hash-pinned tools and calls it. The calling repository's .aisec/ holds its policy,
+# exceptions, profiles and declarations, exactly as when the kit runs on a laptop.
+# The evaluation job never runs on pull requests: their code must not reach a self-hosted runner.
+name: AI security gates (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      kit_repository:
+        description: "owner/repo that hosts the kit"
+        type: string
+        required: true
+      kit_ref:
+        description: "Commit SHA of the kit (40 hex characters; branches and tags are refused). Use the same SHA as in `uses:`."
+        type: string
+        required: true
+      kit_path:
+        description: "Folder of the kit inside kit_repository"
+        type: string
+        default: "."
+      profiles:
+        description: "Comma-separated profiles (llm-app,mcp-agent,coding-agent,own-models); empty reads .aisec/profiles.json"
+        type: string
+        default: ""
+      requirements:
+        description: "Python requirements file to audit (empty to skip)"
+        type: string
+        default: ""
+      run_evaluation:
+        description: "Also run the evaluation stage on a self-hosted runner labelled ai-eval (never on pull requests)"
+        type: boolean
+        default: false
+    secrets:
+      kit_token:
+        description: "Only if kit_repository is private: a read-only token for it (fine-grained, Contents: read, that repository only)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  pr-gates:
+    name: AI security gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Refuse a kit reference that can move
+        env:
+          KIT_REF: ${{ inputs.kit_ref }}
+          KIT_PATH: ${{ inputs.kit_path }}
+        run: |
+          [[ "$KIT_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::kit_ref must be a 40-character commit SHA"; exit 1; }
+          [[ "$KIT_PATH" != /* && "$KIT_PATH" != *..* ]] || { echo "::error::kit_path must be relative, without .."; exit 1; }
+      - name: Check out the repository under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Check out the kit at that commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          repository: ${{ inputs.kit_repository }}
+          ref: ${{ inputs.kit_ref }}
+          path: .aisec-kit-src
+          token: ${{ secrets.kit_token || github.token }}
+          persist-credentials: false
+      - name: Move the kit out of the repository under test
+        # Otherwise the repository's own gates would scan the kit's tests and fixtures.
+        env:
+          KIT_PATH: ${{ inputs.kit_path }}
+        run: |
+          mv .aisec-kit-src "$RUNNER_TEMP/aisec-kit"
+          echo "KIT=$RUNNER_TEMP/aisec-kit/$KIT_PATH" >> "$GITHUB_ENV"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+      - name: Install pinned tools
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/kit-venv"
+          "$RUNNER_TEMP/kit-venv/bin/python" -m pip install -q --require-hashes -r "$KIT/requirements-tools-lock.txt"
+          "$RUNNER_TEMP/kit-venv/bin/python" "$KIT/tools/install_binary.py" osv-scanner --dest "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/kit-venv/bin/python" "$KIT/tools/install_binary.py" opengrep --dest "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/kit-venv/bin" >> "$GITHUB_PATH"
+      - name: Produce evidence and evaluate gates
+        env:
+          PROFILES: ${{ inputs.profiles }}
+          REQUIREMENTS: ${{ inputs.requirements }}
+        run: |
+          set -euo pipefail
+          args=(run --stage pr --root . --summary "$GITHUB_STEP_SUMMARY")
+          [ -n "$PROFILES" ] && args+=(--profiles "$PROFILES")
+          [ -n "$REQUIREMENTS" ] && args+=(--var "requirements=$REQUIREMENTS")
+          python "$KIT/aisec.py" "${args[@]}"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: aisec-pr-evidence
+          path: reports/aisec/
+          retention-days: 30
+
+  evaluation-gates:
+    name: AI behaviour evaluation (own runner)
+    if: inputs.run_evaluation && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    needs: pr-gates
+    runs-on: [self-hosted, ai-eval]
+    timeout-minutes: 150
+    steps:
+      - name: Check out the repository under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Check out the kit at that commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          repository: ${{ inputs.kit_repository }}
+          ref: ${{ inputs.kit_ref }}
+          path: .aisec-kit-src
+          token: ${{ secrets.kit_token || github.token }}
+          persist-credentials: false
+      - name: Evaluate
+        env:
+          KIT_PATH: ${{ inputs.kit_path }}
+          PROFILES: ${{ inputs.profiles }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/aisec-kit" && mv .aisec-kit-src "$RUNNER_TEMP/aisec-kit"
+          KIT="$RUNNER_TEMP/aisec-kit/$KIT_PATH"
+          python3.12 -m venv "$RUNNER_TEMP/kit-venv"
+          "$RUNNER_TEMP/kit-venv/bin/python" -m pip install -q --require-hashes -r "$KIT/requirements-tools-lock.txt"
+          args=(run --stage evaluation --root . --summary "$GITHUB_STEP_SUMMARY")
+          [ -n "$PROFILES" ] && args+=(--profiles "$PROFILES")
+          "$RUNNER_TEMP/kit-venv/bin/python" "$KIT/aisec.py" "${args[@]}"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: aisec-evaluation-evidence
+          path: reports/aisec/
+          retention-days: 30

@@ -1,0 +1,11 @@
+{
+  "description": "Agents in this repository (G10, Agents Rule of Two).",
+  "agents": [
+    {
+      "name": "aisec-guard-demo",
+      "sessions": [
+        {"name": "read-bank-documents", "private_data": true, "untrusted_input": true, "external_action": false, "requires_human_approval": false}
+      ]
+    }
+  ]
+}

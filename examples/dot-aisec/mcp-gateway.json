@@ -1,0 +1,7 @@
+{
+  "description": "G15: agents reach MCP tools only through agentgateway with aisec-guard. Paths are relative to the repository root. bypass_allowed lists MCP servers an agent may use directly, each with a reason. external_intent_model is only needed if aisec-guard's reviewer model runs outside this machine.",
+  "gateway_config": "deploy/agentgateway.yaml",
+  "guard_config": "deploy/guard.json",
+  "gateway_url": "http://127.0.0.1:3000/mcp",
+  "bypass_allowed": []
+}

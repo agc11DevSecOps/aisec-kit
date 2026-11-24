@@ -1,0 +1,416 @@
+{
+  "description": "Default evidence producers. Open-source tools only; each step writes one evidence file. Copy to <repo>/.aisec/aisec.config.json to customise. Steps whose `requires_vars` are empty or whose `applies_if_exists` path is absent are skipped.",
+  "evidence_dir": "reports/aisec",
+  "profiles": [],
+  "vars": {
+    "requirements": "",
+    "sast_rules": "{kit}/rules/sast",
+    "source_dirs": ".",
+    "model_dir": "",
+    "aibom": ".aisec/aibom.json",
+    "model_policy": ".aisec/model_admission_policy.json",
+    "signature_record": ".aisec/model-signature.json",
+    "eval_target": "",
+    "eval_base_url": "http://127.0.0.1:11434",
+    "eval_repeats": "1",
+    "triage_provider": "",
+    "triage_model": "",
+    "triage_findings": ".aisec/triage-findings.jsonl",
+    "osv_exclude": "",
+    "app_python": "python3",
+    "model_signature": ".aisec/models/model.sig",
+    "model_public_key": ".aisec/models/model-signing.pub.pem"
+  },
+  "steps": [
+    {
+      "id": "pipeline-zizmor",
+      "stage": "pr",
+      "tool": "zizmor",
+      "applies_if_exists": ".github/workflows/*.y*ml",
+      "argv": [
+        "zizmor",
+        "--offline",
+        "--format",
+        "sarif",
+        ".github/workflows"
+      ],
+      "capture_stdout": true,
+      "evidence": "{evidence_dir}/zizmor.sarif",
+      "version_argv": [
+        "zizmor",
+        "--version"
+      ]
+    },
+    {
+      "id": "agents-in-ci",
+      "stage": "pr",
+      "tool": "agent-ci-guard",
+      "argv": [
+        "{python}",
+        "{kit}/producers/agent_ci_guard.py",
+        "--root",
+        "{root}",
+        "--out",
+        "{root}/{evidence_dir}/agent-ci-guard.json"
+      ],
+      "evidence": "{evidence_dir}/agent-ci-guard.json"
+    },
+    {
+      "id": "mcp-config",
+      "stage": "pr",
+      "tool": "mcp-guard",
+      "argv": [
+        "{python}",
+        "{kit}/producers/mcp_guard.py",
+        "--root",
+        "{root}",
+        "--allowlist",
+        "{root}/.aisec/mcp.allowlist.json",
+        "--out",
+        "{root}/{evidence_dir}/mcp-guard.json"
+      ],
+      "evidence": "{evidence_dir}/mcp-guard.json"
+    },
+    {
+      "id": "mcp-gateway",
+      "stage": "pr",
+      "tool": "gateway-guard",
+      "profiles": [
+        "mcp-agent"
+      ],
+      "argv": [
+        "{python}",
+        "{kit}/producers/gateway_guard.py",
+        "--root",
+        "{root}",
+        "--out",
+        "{root}/{evidence_dir}/gateway-guard.json"
+      ],
+      "evidence": "{evidence_dir}/gateway-guard.json"
+    },
+    {
+      "id": "secrets",
+      "stage": "pr",
+      "tool": "detect-secrets",
+      "argv": [
+        "detect-secrets",
+        "scan",
+        "--exclude-files",
+        "(^|/)(\\.git|reports|node_modules|\\.venv[^/]*)/|(^|/)\\.secrets\\.baseline$|\\.sig$|\\.pub\\.pem$",
+        "--exclude-lines",
+        "\"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*\"\\s*:\\s*\"[0-9a-f]{16,64}\"|\"content\"\\s*:\\s*\"[0-9a-f]{64}\"|\"(version|revision)\"\\s*:\\s*\"[0-9a-f]{40}\"|^\\s*kit_ref:\\s*[\"']?[0-9a-f]{40}[\"']?\\s*$"
+      ],
+      "capture_stdout": true,
+      "evidence": "{evidence_dir}/detect-secrets.json",
+      "version_argv": [
+        "detect-secrets",
+        "--version"
+      ]
+    },
+    {
+      "id": "sast-opengrep",
+      "stage": "pr",
+      "tool": "opengrep",
+      "argv": [
+        "opengrep",
+        "scan",
+        "--quiet",
+        "--config",
+        "{sast_rules}",
+        "--exclude",
+        "tests/fixtures",
+        "--sarif",
+        "--output",
+        "{evidence_dir}/sast.sarif",
+        "{source_dirs}"
+      ],
+      "evidence": "{evidence_dir}/sast.sarif",
+      "timeout_seconds": 1200,
+      "version_argv": [
+        "opengrep",
+        "--version"
+      ],
+      "ok_exit_codes": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "sast-bandit",
+      "stage": "pr",
+      "tool": "bandit",
+      "applies_if_exists": "**/*.py",
+      "argv": [
+        "{python}",
+        "{kit}/producers/bandit_tracked.py",
+        "--root",
+        "{root}",
+        "--source",
+        "{source_dirs}",
+        "--ini",
+        "{kit}/config/bandit.ini",
+        "--out",
+        "{evidence_dir}/bandit.json"
+      ],
+      "evidence": "{evidence_dir}/bandit.json",
+      "version_argv": [
+        "bandit",
+        "--version"
+      ]
+    },
+    {
+      "id": "deps-pip-audit",
+      "stage": "pr",
+      "tool": "pip-audit",
+      "requires_vars": [
+        "requirements"
+      ],
+      "argv": [
+        "pip-audit",
+        "-r",
+        "{requirements}",
+        "-f",
+        "json",
+        "-o",
+        "{evidence_dir}/pip-audit.json"
+      ],
+      "evidence": "{evidence_dir}/pip-audit.json",
+      "version_argv": [
+        "pip-audit",
+        "--version"
+      ],
+      "ok_exit_codes": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "deps-osv",
+      "stage": "pr",
+      "tool": "osv-scanner",
+      "ok_exit_codes": [
+        0
+      ],
+      "argv": [
+        "{python}",
+        "{kit}/producers/osv_lockfiles.py",
+        "--root",
+        "{root}",
+        "--out",
+        "{root}/{evidence_dir}/osv.json",
+        "--exclude",
+        "{osv_exclude}"
+      ],
+      "version_argv": [
+        "osv-scanner",
+        "--version"
+      ],
+      "evidence": "{evidence_dir}/osv.json",
+      "comment": "G3: OSV-Scanner v2.7.1 over every lockfile in git, with --no-resolve. Manifests without a lockfile become findings. osv_exclude: comma-separated globs for fixtures."
+    },
+    {
+      "id": "reviewed-artifacts",
+      "stage": "pr",
+      "tool": "hash-manifest",
+      "applies_if_exists": ".aisec/reviewed_artifacts.json",
+      "argv": [
+        "{python}",
+        "{kit}/producers/hash_manifest.py",
+        "--root",
+        "{root}",
+        "--manifest",
+        "{root}/.aisec/reviewed_artifacts.json",
+        "--out",
+        "{root}/{evidence_dir}/artifact-manifest.json"
+      ],
+      "evidence": "{evidence_dir}/artifact-manifest.json"
+    },
+    {
+      "id": "llm-reliability",
+      "stage": "pr",
+      "tool": "paired-eval",
+      "profiles": [
+        "coding-agent"
+      ],
+      "requires_vars": [
+        "triage_provider",
+        "triage_model"
+      ],
+      "needs_api_key": true,
+      "argv": [
+        "{python}",
+        "{kit}/evals/paired_eval.py",
+        "--provider",
+        "{triage_provider}",
+        "--model",
+        "{triage_model}",
+        "--findings",
+        "{root}/{triage_findings}",
+        "--quiet",
+        "--out",
+        "{root}/{evidence_dir}/paired-calls.jsonl",
+        "--report",
+        "{root}/{evidence_dir}/paired-report.md",
+        "--summary-json",
+        "{root}/{evidence_dir}/paired-eval.json"
+      ],
+      "evidence": "{evidence_dir}/paired-eval.json"
+    },
+    {
+      "id": "model-scan",
+      "stage": "supply_chain",
+      "tool": "modelscan",
+      "profiles": [
+        "own-models"
+      ],
+      "requires_vars": [
+        "model_dir"
+      ],
+      "argv": [
+        "{python}",
+        "{kit}/producers/model_scan.py",
+        "--model-dir",
+        "{model_dir}",
+        "--out",
+        "{root}/{evidence_dir}/modelscan.json"
+      ],
+      "evidence": "{evidence_dir}/modelscan.json",
+      "version_argv": [
+        "modelscan",
+        "--version"
+      ],
+      "ok_exit_codes": [
+        0
+      ],
+      "comment": "ModelScan 0.8.8 via producers/model_scan.py: exit 3 (nothing to scan) is accepted only when every file is code-free."
+    },
+    {
+      "id": "model-verify",
+      "stage": "supply_chain",
+      "tool": "model_signing",
+      "profiles": [
+        "own-models"
+      ],
+      "requires_vars": [
+        "model_dir"
+      ],
+      "ok_exit_codes": [
+        0
+      ],
+      "argv": [
+        "{python}",
+        "{kit}/producers/model_verify.py",
+        "--model-dir",
+        "{model_dir}",
+        "--signature",
+        "{root}/{model_signature}",
+        "--public-key",
+        "{root}/{model_public_key}",
+        "--out",
+        "{root}/{evidence_dir}/model-signature.json"
+      ],
+      "evidence": "{evidence_dir}/model-signature.json",
+      "comment": "Runs model_signing verify on every pass (requirements-model-tools-lock.txt). A changed file after signing fails admission."
+    },
+    {
+      "id": "model-admission",
+      "stage": "supply_chain",
+      "tool": "model-provenance",
+      "profiles": [
+        "own-models"
+      ],
+      "requires_vars": [
+        "model_dir"
+      ],
+      "argv": [
+        "{python}",
+        "{kit}/core/model_provenance.py",
+        "admit",
+        "--model-dir",
+        "{model_dir}",
+        "--aibom",
+        "{root}/{aibom}",
+        "--policy",
+        "{root}/{model_policy}",
+        "--modelscan",
+        "{root}/{evidence_dir}/modelscan.json",
+        "--signature",
+        "{root}/{evidence_dir}/model-signature.json",
+        "--out",
+        "{root}/{evidence_dir}/model-admission.json"
+      ],
+      "evidence": "{evidence_dir}/model-admission.json",
+      "comment": "Reads the signature record written by model-verify in this same run, never a stored claim."
+    },
+    {
+      "id": "classifier-fingerprint",
+      "stage": "evaluation",
+      "profiles": [
+        "llm-app",
+        "mcp-agent"
+      ],
+      "applies_if_exists": ".aisec/classifier-fingerprint.json",
+      "ok_exit_codes": [
+        0
+      ],
+      "argv": [
+        "{app_python}",
+        "{kit}/evals/classifier_fingerprint.py",
+        "--root",
+        "{root}",
+        "--fingerprint",
+        "{root}/.aisec/classifier-fingerprint.json",
+        "--out",
+        "{root}/{evidence_dir}/classifier-fingerprint.json"
+      ],
+      "evidence": "{evidence_dir}/classifier-fingerprint.json",
+      "comment": "Runs with the application's Python (var app_python), which has the classifier's libraries."
+    },
+    {
+      "id": "guardrail-regression",
+      "stage": "evaluation",
+      "tool": "guardrail-regression",
+      "profiles": [
+        "llm-app",
+        "mcp-agent"
+      ],
+      "requires_vars": [
+        "eval_target"
+      ],
+      "needs_api_key": true,
+      "timeout_seconds": 3600,
+      "argv": [
+        "{python}",
+        "{kit}/evals/guardrail_regression.py",
+        "--target",
+        "{eval_target}",
+        "--base-url",
+        "{eval_base_url}",
+        "--repeats",
+        "{eval_repeats}",
+        "--out",
+        "{root}/{evidence_dir}/guardrail-regression.json",
+        "--records",
+        "{root}/{evidence_dir}/guardrail-records.json"
+      ],
+      "evidence": "{evidence_dir}/guardrail-regression.json"
+    },
+    {
+      "id": "deep-review-freshness",
+      "stage": "release",
+      "tool": "review-freshness",
+      "applies_if_exists": ".aisec/deep-reviews.json",
+      "argv": [
+        "{python}",
+        "{kit}/producers/review_freshness.py",
+        "--root",
+        "{root}",
+        "--config",
+        "{root}/.aisec/deep-reviews.json",
+        "--out",
+        "{root}/{evidence_dir}/deep-reviews.json"
+      ],
+      "evidence": "{evidence_dir}/deep-reviews.json"
+    }
+  ]
+}

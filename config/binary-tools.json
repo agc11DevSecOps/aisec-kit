@@ -1,0 +1,33 @@
+{
+  "description": "Tools that are not Python packages. Pinned by version and SHA-256 of the release asset; tools/install_binary.py refuses anything that does not match. To update: download the new release's checksum file from the project's GitHub releases, then change version, url and sha256 together.",
+  "tools": {
+    "osv-scanner": {
+      "version": "2.7.1",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64",
+          "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+        }
+      }
+    },
+    "agentgateway": {
+      "version": "1.7.0",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64",
+          "sha256": "1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8"
+        }
+      }
+    },
+    "opengrep": {
+      "version": "2.0.0",
+      "comment": "G2 SAST engine, replaces Semgrep CE (whose pip package pins a vulnerable mcp). Static binary signed with Cosign by https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main, commit 526deafe6f0519c272bbee316fea8df26dd85dfa; verify the signature once before changing the pin (cosign verify-blob with the release's .cert and .sig); the SHA-256 is what the installer enforces.",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://github.com/opengrep/opengrep/releases/download/v2.0.0/opengrep_linux_x86",
+          "sha256": "37e93f4da5fd04a18c5c1febbdd12f7e98dfccd4d0c9cf2593bcb25eeb462da0"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+# Open-source evidence producers used by the default config. Versions checked on PyPI
+# on 2026-11-09/15. This is the input; install from the hash-locked file:
+#   python -m pip install --require-hashes -r requirements-tools-lock.txt
+# Regenerate the lock after changing this file (Linux x86_64, Python 3.12, as CI):
+#   uv pip compile requirements-tools.txt --python-version 3.12 \
+#     --python-platform x86_64-unknown-linux-gnu --generate-hashes -o requirements-tools-lock.txt
+# osv-scanner and opengrep (G2) are binaries, pinned in config/binary-tools.json.
+# Semgrep is not installed with pip: every release pins mcp==1.29.0, which has
+# published vulnerabilities. tests/test_tool_lock.py fails if it comes back.
+zizmor==1.30.1
+bandit==1.9.4
+pip-audit==2.10.1
+detect-secrets==1.5.0
+PyYAML>=6.0,<7
+# Profile own-models (install in its own environment):
+#   modelscan==0.8.8   model-signing (pin the version you verify with)

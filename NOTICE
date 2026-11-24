@@ -1,0 +1,23 @@
+aisec-kit
+Copyright 2026 Alberto Galán
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes material from third parties, distributed under their own licenses:
+
+- rules/sast/gitlab/: SAST rules from GitLab sast-rules
+  (https://gitlab.com/gitlab-org/security-products/sast-rules), MIT License.
+  The copyright and permission notice is in rules/sast/gitlab/LICENSE; the revision
+  and the SHA-256 of every file are in rules/sast/gitlab/SOURCE.json. Rules under
+  LGPL or the "Commons Clause" were left out.
+
+- services/aisec_guard/proto/ext_mcp.proto, and the Python modules generated from it
+  (services/aisec_guard/aisec_guard/ext_mcp_pb2.py, ext_mcp_pb2_grpc.py): the ExtMcp
+  protocol of agentgateway (https://github.com/agentgateway/agentgateway),
+  Apache License 2.0. The revision is in services/aisec_guard/proto/SOURCE.json.
+
+Not distributed with this product, downloaded and verified when it runs:
+Opengrep (LGPL-2.1), OSV-Scanner (Apache-2.0), agentgateway (Apache-2.0) and the
+Python packages pinned in the requirements lock files, each under its own license.
+Models such as Prompt Guard 2 are never distributed: each user downloads them under
+the model's own license and admits them with gate G6.

@@ -1,0 +1,31 @@
+{
+  "description": "Opt-in deep reviews for mature deployments. Each is due only when its inputs change or its record expires. After a person reviews the output, commit the record file with: review, inputs_sha256 (from reports/aisec/deep-reviews.json), reviewed_by, reviewed_on, tool, report_sha256, open_high_findings.",
+  "reviews": [
+    {
+      "id": "threat-model",
+      "max_age_days": 180,
+      "record": ".aisec/reviews/threat-model.json",
+      "inputs": [
+        ".aisec/agents.manifest.json",
+        ".aisec/mcp.allowlist.json",
+        "**/.mcp.json",
+        "docs/architecture*.md",
+        "**/*.mmd",
+        "**/Dockerfile",
+        "**/*.tf"
+      ]
+    },
+    {
+      "id": "ai-pentest",
+      "max_age_days": 90,
+      "record": ".aisec/reviews/ai-pentest.json",
+      "inputs": [
+        ".aisec/agents.manifest.json",
+        "**/routes/**/*.py",
+        "**/api/**/*.py",
+        "**/openapi*.json",
+        "**/openapi*.y*ml"
+      ]
+    }
+  ]
+}

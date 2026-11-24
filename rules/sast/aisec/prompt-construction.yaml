@@ -1,0 +1,38 @@
+rules:
+  - id: aisec-user-input-in-system-prompt
+    message: >-
+      Request data is written into the system prompt. The user can rewrite the
+      instructions. Keep the system prompt fixed and pass user data as a user
+      message, marked as data.
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-77: Improper Neutralization of Special Elements used in a Command"
+      owasp-llm: "LLM01:2025 Prompt Injection"
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - pattern: flask.request.$A
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json
+      - patterns:
+          - pattern-inside: |
+              @$APP.$M(...)
+              def $FN(..., $P: $T, ...):
+                ...
+          - pattern: $P
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: '{"role": "system", "content": $X}'
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-inside: 'dict(role="system", content=$X)'
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-inside: SystemMessage(content=$X)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-inside: $C.messages.create(..., system=$X, ...)
+          - focus-metavariable: $X

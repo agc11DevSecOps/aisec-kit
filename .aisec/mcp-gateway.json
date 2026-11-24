@@ -1,0 +1,7 @@
+{
+  "description": "The aisec-guard demo agent reaches its tools only through agentgateway with aisec-guard (G15).",
+  "gateway_config": "services/aisec_guard/demo/agentgateway.yaml",
+  "guard_config": "services/aisec_guard/guard.example.json",
+  "gateway_url": "http://127.0.0.1:3000/mcp",
+  "bypass_allowed": []
+}

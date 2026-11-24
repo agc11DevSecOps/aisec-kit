@@ -1,0 +1,1 @@
+{"description": "The kit ships aisec-guard and its demo, so it checks itself as an MCP agent (G10, G15).", "profiles": ["mcp-agent"]}

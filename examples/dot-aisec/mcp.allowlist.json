@@ -1,0 +1,4 @@
+{
+  "description": "Reviewed MCP servers. sha256 is printed per server in reports/aisec/mcp-guard.json; copy it here after review. Any change to command, arguments, endpoint or the set of env/header keys changes the hash.",
+  "servers": []
+}

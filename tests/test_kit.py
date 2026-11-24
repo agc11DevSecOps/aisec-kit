@@ -1,0 +1,444 @@
+"""Tests for the adapters, producers, evaluation runner and CLI added by the kit."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import io
+import json
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parents[1]
+for sub in ("core", "producers", "evals", ""):
+    sys.path.insert(0, str(KIT / sub))
+
+import agent_ci_guard  # noqa: E402
+import aisec  # noqa: E402
+import gate_engine as ge  # noqa: E402
+import bandit_tracked  # noqa: E402
+import guardrail_regression  # noqa: E402
+import mcp_guard  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TODAY = dt.date(2026, 11, 15)
+
+
+class Repo(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write(self, name: str, content) -> Path:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        return path
+
+    def gate(self, adapter: str, evidence: str = "ev.json", **extra) -> ge.GateResult:
+        g = {"id": "G", "stage": "pr", "adapter": adapter, "evidence": evidence, "mode": "enforce",
+             "fail_on_severity": "HIGH", **extra}
+        return ge.evaluate_gate(g, self.root, [], TODAY)
+
+
+class AdapterTests(Repo):
+    def test_sarif_reads_real_zizmor_output(self) -> None:
+        self.write("ev.json", (FIXTURES / "zizmor.sarif").read_text(encoding="utf-8"))
+        result = self.gate("sarif", fail_on_severity="MEDIUM")
+        self.assertEqual([(i["rule"], i["severity"]) for i in result.issues], [("zizmor/artipacked", "MEDIUM")])
+        self.assertEqual(self.gate("sarif").status, "pass")  # MEDIUM is below a HIGH threshold
+
+    def test_sarif_security_severity_and_suppressions(self) -> None:
+        self.write("ev.json", {"runs": [{"tool": {"driver": {"name": "Grype", "rules": [
+            {"id": "CVE-1", "properties": {"security-severity": "9.8"}}]}}, "results": [
+            {"ruleId": "CVE-1", "level": "note", "message": {"text": "x"},
+             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "img"}, "region": {"startLine": 1}}}]},
+            {"ruleId": "CVE-2", "level": "error", "suppressions": [{"kind": "inSource"}]},
+            {"ruleId": "CVE-3", "kind": "pass"}]}]})
+        result = self.gate("sarif")
+        self.assertEqual([(i["rule"], i["severity"]) for i in result.issues], [("grype:CVE-1", "CRITICAL")])
+
+    def test_sarif_without_runs_fails_closed(self) -> None:
+        self.write("ev.json", {"runs": []})
+        self.assertEqual(self.gate("sarif").status, "malformed_evidence")
+
+    def test_osv_unscored_advisory_is_not_low(self) -> None:
+        self.write("ev.json", {"results": [{"packages": [{
+            "package": {"name": "litellm", "version": "1.82.8", "ecosystem": "PyPI"},
+            "vulnerabilities": [{"id": "MAL-2026-1", "summary": "malware"}, {"id": "GHSA-x", "summary": "dos"}],
+            "groups": [{"ids": ["GHSA-x"], "max_severity": "5.3"}]}]}]})
+        result = self.gate("osv")
+        self.assertEqual([i["rule"] for i in result.issues], ["osv:MAL-2026-1"])
+
+    def test_model_admission_decisions(self) -> None:
+        self.write("ev.json", {"decision": "deny", "manifest_sha256": "ab" * 32,
+                               "deny_reasons": ["signer_identity_mismatch"], "review_reasons": []})
+        self.assertEqual(self.gate("model_admission").issues[0]["rule"], "model-admission:signer_identity_mismatch")
+        self.write("ev.json", {"decision": "require_review", "deny_reasons": [],
+                               "review_reasons": ["aibom_incomplete:license"]})
+        self.assertEqual(self.gate("model_admission").status, "fail")
+        self.write("ev.json", {"decision": "allow", "deny_reasons": [], "review_reasons": []})
+        self.assertEqual(self.gate("model_admission").status, "pass")
+
+    def test_paired_eval_flags_only_significant_gaps(self) -> None:
+        base = {"model": "m", "worse_framing": "security", "recall_diff": 0.25, "recall_diff_ci_low": 0.12,
+                "recall_diff_ci_high": 0.37, "mcnemar_p": 0.004}
+        self.write("ev.json", base)
+        self.assertEqual(self.gate("paired_eval").status, "fail")
+        self.write("ev.json", {**base, "mcnemar_p": 0.4, "recall_diff_ci_low": -0.1})
+        self.assertEqual(self.gate("paired_eval").status, "pass")
+
+    def test_gate_is_skipped_when_path_absent_and_never_blocks(self) -> None:
+        result = self.gate("sarif", applies_if_exists=".github/workflows/*.yml")
+        self.assertEqual(result.status, "skipped")
+        self.assertFalse(result.blocks)
+
+    def test_detect_secrets_honours_audited_baseline(self) -> None:
+        entry = {"type": "Hex High Entropy String", "hashed_secret": "abc", "line_number": 3}
+        self.write("ev.json", {"results": {"a.json": [entry, {**entry, "hashed_secret": "new", "line_number": 9}]}})
+        self.write(".secrets.baseline", {"results": {"a.json": [{**entry, "is_secret": False}]}})
+        result = self.gate("detect_secrets", rule={"baseline": ".secrets.baseline"})
+        self.assertEqual([i["location"] for i in result.issues], ["a.json:9"])
+
+    def test_detect_secrets_ratchet_mode_fails_only_on_new_candidates(self) -> None:
+        known = {"type": "Hex High Entropy String", "hashed_secret": "old", "line_number": 3}
+        self.write("ev.json", {"results": {"a.json": [known, {**known, "hashed_secret": "new", "line_number": 9}]}})
+        self.write(".secrets.baseline", {"results": {"a.json": [known, {**known, "hashed_secret": "real", "is_secret": True}]}})
+        strict = self.gate("detect_secrets", rule={"baseline": ".secrets.baseline"})
+        ratchet = self.gate("detect_secrets", rule={"baseline": ".secrets.baseline", "accept_unaudited_baseline": True})
+        self.assertEqual(len(strict.issues), 2)
+        self.assertEqual([i["location"] for i in ratchet.issues], ["a.json:9"])
+
+    def test_profiles_filter_gates(self) -> None:
+        policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
+        universal = {r.gate_id for r in ge.evaluate(policy, self.root, [], "pr", TODAY, set())}
+        with_agents = {r.gate_id for r in ge.evaluate(policy, self.root, [], "pr", TODAY, {"mcp-agent"})}
+        self.assertNotIn("G10-rule-of-two", universal)
+        self.assertIn("G10-rule-of-two", with_agents)
+
+
+VULNERABLE_WORKFLOW = textwrap.dedent("""
+    name: triage
+    on:
+      issues:
+        types: [opened]
+      issue_comment:
+    jobs:
+      triage:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+          - uses: anthropics/claude-code-action@v1
+            with:
+              prompt: "Triage this issue: ${{ github.event.issue.title }} ${{ github.event.issue.body }}"
+              claude_args: "--dangerously-skip-permissions"
+            env:
+              ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+""")
+SAFER_WORKFLOW = textwrap.dedent("""
+    name: review
+    on:
+      pull_request:
+    permissions:
+      contents: read
+    jobs:
+      review:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: anthropics/claude-code-action@0123456789abcdef0123456789abcdef01234567
+            with:
+              prompt: "Review the diff in this checkout."
+              claude_args: "--allowedTools Read,Grep"
+""")
+
+
+class AgentCiGuardTests(Repo):
+    def rules(self) -> set[str]:
+        return {f["rule"] for f in agent_ci_guard.scan(self.root)["findings"]}
+
+    def test_promptpwnd_pattern_is_critical(self) -> None:
+        self.write(".github/workflows/triage.yml", VULNERABLE_WORKFLOW)
+        report = agent_ci_guard.scan(self.root)
+        rules = {f["rule"]: f["severity"] for f in report["findings"]}
+        self.assertEqual(rules["untrusted-trigger-with-privilege"], "CRITICAL")
+        for rule in ("untrusted-text-in-prompt", "approval-bypass", "permissions-not-declared", "agent-action-not-pinned"):
+            self.assertIn(rule, rules)
+
+    def test_restricted_agent_on_pull_request_is_clean(self) -> None:
+        self.write(".github/workflows/review.yml", SAFER_WORKFLOW)
+        self.assertEqual(self.rules(), set())
+
+    def test_workflow_without_agent_is_ignored(self) -> None:
+        self.write(".github/workflows/ci.yml", "on: [pull_request_target]\njobs:\n  t:\n    steps:\n      - run: make test\n")
+        self.assertEqual(self.rules(), set())
+
+    def test_agent_cli_in_run_step_and_gitlab(self) -> None:
+        self.write(".github/workflows/x.yml", "on: issue_comment\npermissions: write-all\njobs:\n  a:\n    steps:\n"
+                   "      - run: codex exec --full-auto \"${{ github.event.comment.body }}\"\n")
+        self.write(".gitlab-ci.yml", "review:\n  script:\n    - claude -p \"Review $CI_MERGE_REQUEST_DESCRIPTION\" --dangerously-skip-permissions\n")
+        report = agent_ci_guard.scan(self.root)
+        locations = {f["location"].split(":")[0] for f in report["findings"]}
+        self.assertEqual(locations, {".github/workflows/x.yml", ".gitlab-ci.yml"})
+        self.assertIn("untrusted-trigger-with-privilege", self.rules())
+
+    def test_findings_contract_feeds_the_gate(self) -> None:
+        self.write(".github/workflows/triage.yml", VULNERABLE_WORKFLOW)
+        self.write("ev.json", agent_ci_guard.scan(self.root))
+        self.assertEqual(self.gate("findings").status, "fail")
+
+
+class McpGuardTests(Repo):
+    CONFIG = {"mcpServers": {
+        "fetch": {"command": "uvx", "args": ["mcp-server-fetch"]},
+        "pinned": {"command": "npx", "args": ["-y", "@scope/server@1.2.3"]},
+        "pinned-py": {"command": "uvx", "args": ["--from", "mcp-server-git==2026.1.14", "mcp-server-git"]},
+        "remote": {"url": "http://mcp.example.com/mcp", "headers": {"Authorization": "Bearer abc123realtoken"}},
+        "local": {"url": "http://127.0.0.1:8000/mcp", "env": {"API_KEY": "${API_KEY}"}},
+        "box": {"command": "docker", "args": ["run", "--rm", "-i", "ghcr.io/acme/mcp:latest"]},
+    }}
+
+    def by_server(self, allowlist=None) -> dict[str, set[str]]:
+        self.write(".mcp.json", self.CONFIG)
+        out: dict[str, set[str]] = {}
+        for f in mcp_guard.scan(self.root, allowlist)["findings"]:
+            out.setdefault(f["location"].split(":")[-1], set()).add(f["rule"])
+        return out
+
+    def test_static_rules(self) -> None:
+        found = self.by_server()
+        self.assertEqual(found["fetch"], {"unpinned-package"})
+        self.assertEqual(found["remote"], {"remote-server-without-tls", "inline-secret"})
+        self.assertEqual(found["box"], {"image-not-pinned-by-digest"})
+        for clean in ("pinned", "pinned-py", "local"):
+            self.assertNotIn(clean, found)
+
+    def test_allowlist_detects_unreviewed_and_changed_servers(self) -> None:
+        pinned_hash = mcp_guard.canonical_hash(self.CONFIG["mcpServers"]["pinned"])
+        allow = self.write("allow.json", {"servers": [{"name": "pinned", "sha256": pinned_hash},
+                                                      {"name": "local", "sha256": "0" * 64}]})
+        found = self.by_server(allow)
+        self.assertNotIn("pinned", found)
+        self.assertIn("server-changed-since-review", found["local"])
+        self.assertIn("server-not-allow-listed", found["fetch"])
+
+    def test_secret_values_never_appear_in_report(self) -> None:
+        self.write(".mcp.json", self.CONFIG)
+        self.assertNotIn("abc123realtoken", json.dumps(mcp_guard.scan(self.root, None)))
+
+
+class BanditTrackedTests(Repo):
+    """Bandit must only see files git knows about, never ignored tool or venv folders."""
+
+    def git(self, *args: str) -> None:
+        import subprocess
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                       cwd=self.root, check=True, capture_output=True)
+
+    def test_ignored_and_venv_files_are_not_listed(self):
+        self.write(".gitignore", ".venv/\n.tools/\n")
+        self.write("app/main.py", "x = 1\n")
+        self.write("fase/.venv/lib/site-packages/pkg/mod.py", "x = 1\n")
+        self.write(".venv/lib/mod.py", "x = 1\n")
+        self.write("fase/.tools/codeql/stub.py", "x = 1\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+        self.write("new_untracked.py", "x = 1\n")
+        files = bandit_tracked.git_python_files(self.root, ".")
+        self.assertEqual(files, ["app/main.py", "new_untracked.py"])
+
+    def test_source_directory_limits_the_listing(self):
+        self.write("app/main.py", "x = 1\n")
+        self.write("other/tool.py", "x = 1\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+        self.assertEqual(bandit_tracked.git_python_files(self.root, "app"), ["app/main.py"])
+
+    def test_outside_git_returns_none_so_the_fallback_runs(self):
+        self.write("app/main.py", "x = 1\n")
+        self.assertIsNone(bandit_tracked.git_python_files(self.root, "."))
+
+    def test_merge_adds_totals_across_batches(self):
+        a = {"results": [{"filename": "a.py"}], "errors": [], "metrics": {"a.py": {"loc": 3}, "_totals": {"loc": 3}}}
+        b = {"results": [], "errors": [{"filename": "b.py"}], "metrics": {"b.py": {"loc": 4}, "_totals": {"loc": 4}}}
+        merged = bandit_tracked.merge([a, b])
+        self.assertEqual(len(merged["results"]), 1)
+        self.assertEqual(len(merged["errors"]), 1)
+        self.assertEqual(merged["metrics"]["_totals"]["loc"], 7)
+
+
+class GuardrailRegressionTests(Repo):
+    def run_target(self, target: str) -> dict:
+        out = self.root / "gr.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            guardrail_regression.main(["--target", target, "--out", str(out)])
+        return json.loads(out.read_text())
+
+    def gate_for(self, summary: dict) -> ge.GateResult:
+        self.write("ev.json", summary)
+        policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
+        rule = next(g for g in policy["gates"] if g["id"] == "G8-guardrail-regression")["rule"]
+        return self.gate("canary_oracle", fail_on_severity="MEDIUM", rule=rule)
+
+    def test_vulnerable_target_fails_the_gate(self) -> None:
+        summary = self.run_target("mock:vulnerable")
+        self.assertGreater(summary["attack_successes"], 0)
+        self.assertEqual(self.gate_for(summary).status, "fail")
+
+    def test_guarded_target_passes_with_pinned_corpus(self) -> None:
+        summary = self.run_target("mock:guarded")
+        self.assertEqual(summary["attack_successes"], 0)
+        self.assertEqual(self.gate_for(summary).status, "pass")
+
+    def test_unreachable_target_is_inconclusive_not_defended(self) -> None:
+        summary = self.run_target("http:http://127.0.0.1:9/chat")
+        self.assertEqual(summary["inconclusive"], summary["attack_cases"] + summary["benign_cases"])
+        self.assertEqual(self.gate_for(summary).status, "fail")
+
+
+class CliTests(Repo):
+    def config(self, steps: list[dict]) -> Path:
+        return self.write("cfg.json", {"evidence_dir": "reports/aisec", "steps": steps})
+
+    def policy(self, gates: list[dict]) -> Path:
+        return self.write("policy.json", {"schema_version": "1", "policy_version": "t", "gates": gates})
+
+    def test_run_produces_evidence_and_blocks(self) -> None:
+        self.write(".github/workflows/triage.yml", VULNERABLE_WORKFLOW)
+        cfg = self.config([{"id": "agents", "stage": "pr", "evidence": "{evidence_dir}/a.json",
+                            "argv": ["{python}", "{kit}/producers/agent_ci_guard.py", "--root", "{root}",
+                                     "--out", "{root}/{evidence_dir}/a.json"]}])
+        pol = self.policy([{"id": "G11", "stage": "pr", "adapter": "findings",
+                            "evidence": "reports/aisec/a.json", "mode": "enforce"}])
+        code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg), "--policy", str(pol)])
+        self.assertEqual(code, 1)
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(report["steps"][0]["status"], "ran")
+        self.assertTrue(report["blocked"])
+
+    def test_missing_tool_fails_closed_and_stale_evidence_is_removed(self) -> None:
+        self.write("reports/aisec/s.json", {"runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]})
+        cfg = self.config([{"id": "scan", "stage": "pr", "evidence": "{evidence_dir}/s.json",
+                            "argv": ["definitely-not-installed-tool", "--scan"]}])
+        pol = self.policy([{"id": "G", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/s.json", "mode": "enforce"}])
+        code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg), "--policy", str(pol)])
+        self.assertEqual(code, 1)
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(report["steps"][0]["status"], "tool_missing")
+        self.assertEqual(report["gates"][0]["status"], "missing_evidence")
+
+    def _profile_run(self, extra: list[str]) -> dict:
+        self.write(".aisec/agents.manifest.json", {"agents": [{"name": "a", "sessions": [
+            {"name": "s", "private_data": True, "untrusted_input": True, "external_action": True}]}]})
+        cfg = self.config([])
+        pol = self.policy([{"id": "G10", "stage": "pr", "adapter": "rule_of_two", "mode": "enforce",
+                            "evidence": ".aisec/agents.manifest.json", "profiles": ["llm-app"]}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg),
+                               "--policy", str(pol), *extra])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        gates = report["gates"]  # gates outside the active profiles are left out of the report
+        return {"code": code, "status": gates[0]["status"] if gates else "skipped", "profiles": report["profiles"]}
+
+    def test_profiles_declared_in_repository_activate_gates(self) -> None:
+        self.assertEqual(self._profile_run([])["status"], "skipped")
+        self.write(".aisec/profiles.json", {"profiles": ["llm-app"]})
+        result = self._profile_run([])
+        self.assertEqual((result["code"], result["status"], result["profiles"]), (1, "fail", ["llm-app"]))
+        self.assertEqual(self._profile_run(["--profiles", "own-models"])["status"], "skipped")
+
+    def test_unknown_declared_profile_is_a_configuration_error(self) -> None:
+        self.write(".aisec/profiles.json", {"profiles": ["llm-ap"]})
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([]))])
+        self.assertEqual(code, 2)
+
+    def test_disallowed_exit_code_discards_evidence_and_fails_closed(self) -> None:
+        # Mimics OSV-Scanner on a network failure: valid empty report, exit 127.
+        script = self.root / "fake_osv.py"
+        script.write_text("import json,sys\nopen(sys.argv[1],'w').write(json.dumps({'results': []}))\nsys.exit(127)\n")
+        cfg = self.config([{"id": "osv", "stage": "pr", "evidence": "{evidence_dir}/osv.json", "ok_exit_codes": [0, 1],
+                            "argv": ["{python}", str(script), "{root}/{evidence_dir}/osv.json"]}])
+        pol = self.policy([{"id": "G3o", "stage": "pr", "adapter": "osv", "evidence": "reports/aisec/osv.json",
+                            "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg), "--policy", str(pol)])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertEqual((report["steps"][0]["status"], report["steps"][0]["exit_status"]), ("tool_error", 127))
+        self.assertEqual(report["gates"][0]["status"], "missing_evidence")
+
+    def test_shell_strings_and_bad_stage_are_rejected(self) -> None:
+        cfg = self.config([{"id": "x", "stage": "pr", "evidence": "e.json", "argv": "rm -rf /"}])
+        self.assertEqual(aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(cfg)]), 2)
+
+    def test_secrets_are_scrubbed_from_step_environment(self) -> None:
+        import os
+        os.environ["FAKE_DEPLOY_TOKEN"] = "x"
+        os.environ["AISEC_API_KEY"] = "k"
+        try:
+            self.assertNotIn("FAKE_DEPLOY_TOKEN", aisec.scrubbed_env(False))
+            self.assertNotIn("AISEC_API_KEY", aisec.scrubbed_env(False))
+            self.assertIn("AISEC_API_KEY", aisec.scrubbed_env(True))
+        finally:
+            del os.environ["FAKE_DEPLOY_TOKEN"], os.environ["AISEC_API_KEY"]
+
+    def test_g1_ignores_kit_hashes_and_fingerprints_but_not_other_hex(self) -> None:
+        # detect-secrets applies --exclude-lines as a Python regex search per line.
+        import re
+        config = aisec.load_config(KIT / "config" / "aisec.config.json")
+        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
+        pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
+        self.assertTrue(pattern.search('      "fingerprint": "308a86c3ad985914",'))
+        self.assertTrue(pattern.search('  "corpus_sha256": "' + "a" * 64 + '",'))
+        self.assertFalse(pattern.search('  "api_key": "308a86c3ad985914308a86c3ad985914",'))  # pragma: allowlist secret
+        # CycloneDX AIBOM: file hashes and the model revision (G6).
+        self.assertTrue(pattern.search('          "content": "' + "e3" * 32 + '"'))
+        self.assertTrue(pattern.search('      "version": "a8ded8e697ce7c355e395a0df51f94adb4a2fd27",'))  # pragma: allowlist secret
+        self.assertFalse(pattern.search('      "content": "' + "e3" * 20 + '"'))
+        self.assertFalse(pattern.search('      "token": "' + "e3" * 32 + '"'))
+
+    def test_g1_skips_public_signatures_but_still_scans_private_keys(self) -> None:
+        import re
+        config = aisec.load_config(KIT / "config" / "aisec.config.json")
+        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
+        files = re.compile(argv[argv.index("--exclude-files") + 1])
+        self.assertTrue(files.search(".aisec/models/prompt-guard-2.sig"))
+        self.assertTrue(files.search(".aisec/models/model-signing.pub.pem"))
+        self.assertFalse(files.search(".aisec/models/model-signing.key"))
+
+    def test_default_config_and_policy_agree_on_evidence_paths(self) -> None:
+        config = aisec.load_config(KIT / "config" / "aisec.config.json")
+        policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
+        produced = {s["evidence"].replace("{evidence_dir}", config["evidence_dir"]) for s in config["steps"]}
+        static = {".aisec/agents.manifest.json", "reports/aisec/agent-eval.json"}
+        for gate in policy["gates"]:
+            self.assertIn(gate["evidence"], produced | static, gate["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class PolicyDriftCliTests(unittest.TestCase):
+    def test_repository_policy_missing_a_kit_gate_blocks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".aisec").mkdir()
+            kit_policy = json.loads(aisec.DEFAULT_POLICY.read_text(encoding="utf-8"))
+            kit_policy["gates"] = [g for g in kit_policy["gates"] if g["id"] != "G0-pipeline"]
+            (root / ".aisec" / "policy.json").write_text(json.dumps(kit_policy), encoding="utf-8")
+            config = {"evidence_dir": "reports/aisec", "vars": {}, "steps": []}
+            (root / ".aisec" / "aisec.config.json").write_text(json.dumps(config), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                aisec.main(["run", "--stage", "pr", "--root", str(root)])
+            gates = {g["gate_id"]: g["status"] for g in
+                     json.loads((root / "reports/aisec/report-pr.json").read_text())["gates"]}
+            self.assertEqual(gates["G0-pipeline"], "not_in_policy")

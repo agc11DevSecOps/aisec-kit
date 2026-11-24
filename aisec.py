@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""aisec - portable security pipeline for LLM and agent workflows.
+
+One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins:
+
+    aisec.py plan --stage pr                 show what would run
+    aisec.py run  --stage pr                 produce evidence, then evaluate the gates
+    aisec.py run  --stage evaluation --profiles llm-app,mcp-agent
+
+Each step is a fixed argument list (no shell) that writes one evidence file. A
+tool that is missing, fails or times out simply leaves no valid evidence, and
+the gate engine fails closed on it. The CLI never decides: `core/gate_engine.py`
+does, from files, against the versioned policy.
+
+Exit codes: 0 all blocking gates passed, 1 a blocking gate failed, 2 bad configuration.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+sys.path.insert(0, str(KIT / "core"))
+
+import gate_engine  # noqa: E402
+
+DEFAULT_CONFIG = KIT / "config" / "aisec.config.json"
+DEFAULT_POLICY = KIT / "policy" / "ai-security-gates.v2.json"
+STAGES = ("pr", "supply_chain", "evaluation", "release")
+# Variables that must never reach a scanner or an evaluation step.
+SCRUBBED_ENV_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "PRIVATE_KEY")
+ALLOWED_SECRET_ENV = {"AISEC_API_KEY"}  # only for steps that declare `needs_api_key`
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def load_config(path: Path) -> dict:
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConfigError(f"cannot read config: {error}") from error
+    if not isinstance(config.get("steps"), list):
+        raise ConfigError("config must define a steps list")
+    seen = set()
+    for step in config["steps"]:
+        for key in ("id", "stage", "argv", "evidence"):
+            if key not in step:
+                raise ConfigError(f"step is missing {key!r}: {step.get('id')}")
+        if step["stage"] not in STAGES:
+            raise ConfigError(f"{step['id']}: unknown stage {step['stage']!r}")
+        if not isinstance(step["argv"], list) or not all(isinstance(a, str) for a in step["argv"]):
+            raise ConfigError(f"{step['id']}: argv must be a list of strings (no shell)")
+        if step["id"] in seen:
+            raise ConfigError(f"duplicate step id {step['id']}")
+        seen.add(step["id"])
+    return config
+
+
+def substitute(value: str, variables: dict[str, str]) -> str:
+    for key, replacement in variables.items():
+        value = value.replace("{" + key + "}", replacement)
+    if "{" in value and "}" in value and any(f"{{{k}}}" in value for k in ("root", "kit", "evidence_dir", "python")):
+        raise ConfigError(f"unresolved placeholder in {value!r}")
+    return value
+
+
+KNOWN_PROFILES = {"llm-app", "mcp-agent", "coding-agent", "own-models"}
+
+
+def select_steps(config: dict, stage: str, profiles: set[str], root: Path, variables: dict[str, str]) -> list[dict]:
+    selected = []
+    for step in config["steps"]:
+        if step["stage"] != stage:
+            continue
+        if step.get("profiles") and not set(step["profiles"]) & profiles:
+            continue
+        reason = None
+        if step.get("applies_if_exists") and not any(root.glob(step["applies_if_exists"])):
+            reason = f"no {step['applies_if_exists']}"
+        missing = [v for v in step.get("requires_vars", []) if not variables.get(v)]
+        if missing:
+            reason = f"variable not set: {', '.join(missing)}"
+        selected.append({**step, "_skip": reason})
+    return selected
+
+
+def scrubbed_env(needs_api_key: bool) -> dict[str, str]:
+    env = {}
+    for key, value in os.environ.items():
+        sensitive = any(marker in key.upper() for marker in SCRUBBED_ENV_MARKERS) or key.upper().endswith("_KEY")
+        if sensitive and not (needs_api_key and key in ALLOWED_SECRET_ENV):
+            continue
+        env[key] = value
+    return env
+
+
+def tool_version(argv: list[str] | None, env: dict[str, str]) -> str | None:
+    if not argv or shutil.which(argv[0]) is None:
+        return None
+    try:
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=30, env=env, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = (out.stdout or out.stderr).strip().splitlines()
+    # Most tools print one line; multi-line ones (osv-scanner) name the version on a line saying so.
+    named = [line for line in lines if "version" in line.lower()]
+    return (named[0] if named else lines[-1])[:120] if lines else None
+
+
+def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
+    record = {"id": step["id"], "tool": step.get("tool", step["argv"][0]), "evidence": step["evidence"]}
+    if step["_skip"]:
+        return {**record, "status": "skipped", "detail": step["_skip"]}
+    argv = [substitute(a, variables) for a in step["argv"]]
+    evidence = root / substitute(step["evidence"], variables)
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    if evidence.exists() and not step.get("static_evidence"):
+        evidence.unlink()  # never let a stale file from an earlier run pass as fresh evidence
+    if shutil.which(argv[0]) is None:
+        return {**record, "status": "tool_missing", "detail": f"{argv[0]} is not installed"}
+    env = scrubbed_env(bool(step.get("needs_api_key")))
+    started = time.time()
+    try:
+        completed = subprocess.run(argv, cwd=root, capture_output=True, text=True, env=env, check=False,
+                                   timeout=int(step.get("timeout_seconds", 900)))
+    except subprocess.TimeoutExpired:
+        return {**record, "status": "timeout", "seconds": round(time.time() - started, 1)}
+    except OSError as error:
+        return {**record, "status": "failed_to_start", "detail": str(error)[:200]}
+    allowed = step.get("ok_exit_codes")
+    if allowed is not None and completed.returncode not in allowed:
+        # The tool failed (network, crash, bad input). Some scanners still write a valid,
+        # empty report in that case (OSV-Scanner exits 127 with "results": []), which would
+        # read as "no findings". Discard it so the gate fails closed on missing evidence.
+        if evidence.exists():
+            evidence.unlink()
+        detail = " | ".join(completed.stderr.strip().splitlines()[-2:])[:300]
+        return {**record, "status": "tool_error", "exit_status": completed.returncode,
+                "seconds": round(time.time() - started, 1), "detail": detail}
+    if step.get("capture_stdout"):
+        evidence.write_text(completed.stdout, encoding="utf-8")
+    record.update({
+        "status": "ran",
+        "exit_status": completed.returncode,  # informational: scanners exit non-zero when they find issues
+        "seconds": round(time.time() - started, 1),
+        "tool_version": tool_version([substitute(a, variables) for a in step["version_argv"]], env)
+        if step.get("version_argv") else None,
+        "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest() if evidence.is_file() else None,
+    })
+    empty = not evidence.is_file() or evidence.stat().st_size == 0
+    if empty and completed.stderr.strip():
+        # Why there is no usable evidence; the gate will fail closed on it.
+        record["detail"] = " | ".join(completed.stderr.strip().splitlines()[-2:])[:300]
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["plan", "run", "evaluate"])
+    parser.add_argument("--stage", choices=STAGES, required=True)
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository under test")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--policy", type=Path)
+    parser.add_argument("--exceptions", type=Path)
+    parser.add_argument("--profiles", help="comma-separated: llm-app,mcp-agent,coding-agent,own-models")
+    parser.add_argument("--var", action="append", default=[], metavar="KEY=VALUE", help="override a config variable")
+    parser.add_argument("--summary", type=Path, help="append the Markdown summary here")
+    parser.add_argument("--today", help="override today's date for reproducible runs")
+    args = parser.parse_args(argv)
+
+    root = args.root.resolve()
+    local = root / ".aisec"
+    config_path = args.config or (local / "aisec.config.json" if (local / "aisec.config.json").is_file() else DEFAULT_CONFIG)
+    policy_path = args.policy or (local / "policy.json" if (local / "policy.json").is_file() else DEFAULT_POLICY)
+    exceptions_path = args.exceptions or local / "exceptions.json"
+    try:
+        config = load_config(config_path)
+        policy = gate_engine.load_policy(policy_path)
+        exceptions = gate_engine.load_exceptions(exceptions_path)
+        variables = {**{k: str(v) for k, v in config.get("vars", {}).items()},
+                     "root": str(root), "kit": str(KIT), "python": sys.executable,
+                     "evidence_dir": config.get("evidence_dir", "reports/aisec")}
+        overlay = local / "vars.json"  # per-repository variables without copying the whole config
+        if overlay.is_file():
+            variables.update({k: str(v) for k, v in json.loads(overlay.read_text(encoding="utf-8")).items()})
+        for item in args.var:
+            key, sep, value = item.partition("=")
+            if not sep:
+                raise ConfigError(f"--var needs KEY=VALUE, got {item!r}")
+            variables[key] = value
+        # No profile declared means only the universal gates run; profile gates are opt-in.
+        # Precedence: --profiles, then .aisec/profiles.json (declared once per repository), then the config.
+        if args.profiles:
+            profiles = {p.strip() for p in args.profiles.split(",") if p.strip()}
+        elif (local / "profiles.json").is_file():
+            declared = json.loads((local / "profiles.json").read_text(encoding="utf-8")).get("profiles")
+            if not isinstance(declared, list) or not all(isinstance(p, str) for p in declared):
+                raise ConfigError(".aisec/profiles.json needs {\"profiles\": [\"llm-app\", ...]}")
+            unknown = set(declared) - KNOWN_PROFILES
+            if unknown:
+                raise ConfigError(f".aisec/profiles.json: unknown profiles {sorted(unknown)}")
+            profiles = set(declared)
+        else:
+            profiles = set(config.get("profiles") or [])
+        today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+        steps = select_steps(config, args.stage, profiles, root, variables)
+    except (ConfigError, gate_engine.PolicyError, ValueError) as error:
+        print(f"aisec configuration error: {error}", file=sys.stderr)
+        return 2
+
+    if args.command == "plan":
+        for step in steps:
+            state = f"skip ({step['_skip']})" if step["_skip"] else "run"
+            print(f"{step['id']:<24} {state:<34} {' '.join(substitute(a, variables) for a in step['argv'])[:110]}")
+        return 0
+
+    evidence_dir = root / variables["evidence_dir"]
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    records = []
+    if args.command == "run":
+        for step in steps:
+            record = run_step(step, root, variables)
+            records.append(record)
+            print(f"[{record['status']:<12}] {record['id']}"
+                  + (f" - {record['detail']}" if record.get("detail") else ""), file=sys.stderr)
+
+    results = gate_engine.evaluate(policy, root, exceptions, args.stage, today, profiles)
+    if args.policy is None and policy_path.resolve() != DEFAULT_POLICY.resolve():
+        # The repository's own copy (.aisec/policy.json) must not silently drop gates added to the kit
+        # later. An explicit --policy is the operator's choice and is taken as given.
+        results += gate_engine.gates_missing_from(policy, gate_engine.load_policy(DEFAULT_POLICY),
+                                                  args.stage, profiles)
+    report = {
+        "kit": "aisec-pipeline",
+        "stage": args.stage,
+        "profiles": sorted(profiles),
+        "evaluated_on": today.isoformat(),
+        "policy_version": policy.get("policy_version"),
+        "policy_sha256": hashlib.sha256(policy_path.read_bytes()).hexdigest(),
+        "config_sha256": hashlib.sha256(config_path.read_bytes()).hexdigest(),
+        "blocked": any(r.blocks for r in results),
+        "steps": records,
+        "gates": [r.__dict__ for r in results],
+    }
+    (evidence_dir / f"report-{args.stage}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    summary = gate_engine.render_markdown(results, str(policy.get("policy_version")))
+    if args.summary:
+        with args.summary.open("a", encoding="utf-8") as handle:
+            handle.write(summary)
+    print(summary)
+    return 1 if report["blocked"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# aisec-guard demo: agentgateway 1.7.0 in front of a synthetic MCP server, every tool result
+# checked by aisec-guard (ExtMcp, gRPC on 127.0.0.1:9001). failClosed: if the guard is down, deny.
+# Session key: give it in the SESSION_KEY environment variable (openssl rand -hex 32). Without it,
+# agentgateway generates one and WRITES IT INTO THIS FILE (config.session.key) when the file is
+# writable. In production mount this file read-only and set SESSION_KEY from a secret store.
+# Admin, readiness and metrics only on loopback (also avoids IPv6-only defaults on hosts without IPv6).
+config:
+  enableIpv6: false
+  adminAddr: "127.0.0.1:15000"
+  readinessAddr: "127.0.0.1:15021"
+  statsAddr: "127.0.0.1:15020"
+mcp:
+  port: 3000
+  policies:
+    mcpGuardrails:
+      processors:
+      - kind: remote
+        host: "127.0.0.1:9001"
+        failureMode: failClosed
+        metadata:
+          tool: "mcp.tool.name"
+        methods:
+          "tools/call": response
+  targets:
+  - name: bank
+    stdio:
+      cmd: python3
+      args: ["demo/poisoned_mcp_server.py"]

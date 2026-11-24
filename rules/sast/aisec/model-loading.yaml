@@ -1,0 +1,48 @@
+rules:
+  - id: aisec-trust-remote-code
+    message: >-
+      trust_remote_code=True runs Python shipped inside the model repository on
+      this machine. Pin the revision and review the code, or use a model that
+      does not need it. G6 must admit the model.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
+      owasp-llm: "LLM03:2025 Supply Chain"
+      confidence: HIGH
+    pattern: $F(..., trust_remote_code=True, ...)
+  - id: aisec-unpinned-model-download
+    message: >-
+      Model downloaded from the Hub without a pinned revision. The files can
+      change under the same name. Pass revision=<commit sha>.
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-494: Download of Code Without Integrity Check"
+      owasp-llm: "LLM03:2025 Supply Chain"
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $X.from_pretrained($NAME, ...)
+          - pattern: hf_hub_download(...)
+          - pattern: snapshot_download(...)
+      - pattern-not: $X.from_pretrained($NAME, ..., revision=$R, ...)
+      - pattern-not: hf_hub_download(..., revision=$R, ...)
+      - pattern-not: snapshot_download(..., revision=$R, ...)
+      - pattern-not: $X.from_pretrained("...", ..., local_files_only=True, ...)
+  - id: aisec-torch-load-unsafe
+    message: >-
+      torch.load unpickles the file and can run code from it. Use
+      weights_only=True or safetensors.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      owasp-llm: "LLM03:2025 Supply Chain"
+      confidence: HIGH
+    patterns:
+      - pattern: torch.load(...)
+      - pattern-not: torch.load(..., weights_only=True, ...)

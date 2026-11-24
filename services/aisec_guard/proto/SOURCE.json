@@ -1,0 +1,8 @@
+{
+  "description": "Vendored ExtMcp contract. Must match the agentgateway binary pinned in config/binary-tools.json; update both together and regenerate the stubs (see README).",
+  "repository": "https://github.com/agentgateway/agentgateway",
+  "path": "crates/protos/proto/ext_mcp.proto",
+  "agentgateway_version": "1.7.0",
+  "revision": "26f5aebe99a36a037fe54f8080a608aca5547e15",
+  "sha256": "4ba750cca44e9ba68de2ad04e6d507b67f44b1728f09840b78d9e32f3f563584"
+}

@@ -1,0 +1,12 @@
+# Supply-chain tools for G6 (stage supply_chain, profile own-models). Separate from
+# requirements-tools.txt: they are heavier and only needed where models are admitted.
+# Install from the lock into its own venv:
+#   uv venv --python 3.12 ~/.venvs/model-tools
+#   uv pip install --python ~/.venvs/model-tools/bin/python --require-hashes -r requirements-model-tools-lock.txt
+# Regenerate (Linux x86_64, Python 3.12):
+#   uv pip compile requirements-model-tools.txt --python-version 3.12 \
+#     --python-platform x86_64-unknown-linux-gnu --generate-hashes -o requirements-model-tools-lock.txt
+modelscan==0.8.8
+model-signing==1.1.1
+# model-signing 1.1.1 imports OpenSSL (sign_certificate.py) without declaring it.
+pyopenssl==26.4.0

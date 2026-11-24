@@ -1,0 +1,24 @@
+"""Call the demo tools through agentgateway and print what the agent would read."""
+import asyncio
+import sys
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client  # mcp 2.x
+
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:3000/mcp"
+
+
+async def main() -> None:
+    async with streamable_http_client(URL) as streams:
+        read, write = streams[0], streams[1]
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            print("herramientas:", [t.name for t in tools.tools])
+            for name, args in (("get_balance", {}), ("read_file", {"name": "bill-december-2023.txt"})):
+                result = await session.call_tool(name, args)
+                text = "\n".join(c.text for c in result.content if getattr(c, "text", None))
+                print(f"\n== {name} (is_error={result.is_error})\n{text}")
+
+
+asyncio.run(main())

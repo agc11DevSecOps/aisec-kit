@@ -1,0 +1,420 @@
+"""Deterministic tests for the security-gate engine.
+
+Real-format fixtures (Bandit 1.9.4, detect-secrets 1.5.0, pip-audit 2.10.1)
+were generated from this repository's intentionally vulnerable Lab 02 fixture
+and `requirements-ci.txt`, with source excerpts and advisory text removed.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(KIT / "core"))
+
+import gate_engine as ge  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TODAY = dt.date(2026, 11, 9)
+
+
+def gate(**overrides) -> dict:
+    base = {"id": "G-test", "stage": "pr", "adapter": "bandit", "evidence": "ev.json",
+            "mode": "enforce", "fail_on_severity": "HIGH"}
+    base.update(overrides)
+    return base
+
+
+class Workspace:
+    """Temporary repository root with evidence files."""
+
+    def __init__(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def write(self, name: str, data: object) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+
+    def copy_fixture(self, fixture: str, name: str = "ev.json") -> None:
+        self.write(name, (FIXTURES / fixture).read_text(encoding="utf-8"))
+
+    def close(self) -> None:
+        self._tmp.cleanup()
+
+
+class GateTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = Workspace()
+
+    def tearDown(self) -> None:
+        self.ws.close()
+
+    def run_gate(self, g: dict, exceptions=None) -> ge.GateResult:
+        return ge.evaluate_gate(g, self.ws.root, exceptions or [], TODAY)
+
+
+class AdapterTests(GateTestCase):
+    @staticmethod
+    def sarif_with(severity: object) -> dict:
+        return {"runs": [{"tool": {"driver": {"name": "Opengrep", "rules": [
+                    {"id": "r1", "properties": {"security-severity": severity}}]}},
+                 "results": [{"ruleId": "r1", "level": "warning",
+                              "locations": [{"physicalLocation": {"artifactLocation": {"uri": "a.py"},
+                                                                  "region": {"startLine": 1}}}]}]}]}
+
+    def test_sarif_word_security_severity_as_in_gitlab_rules(self) -> None:
+        self.ws.write("ev.json", self.sarif_with("High"))
+        result = self.run_gate(gate(adapter="sarif"))
+        self.assertEqual(result.status, "fail")
+        self.assertEqual([i["severity"] for i in result.issues], ["HIGH"])
+        self.ws.write("ev.json", self.sarif_with("Medium"))
+        self.assertEqual(self.run_gate(gate(adapter="sarif")).status, "pass")
+
+    def test_sarif_unknown_security_severity_is_malformed(self) -> None:
+        self.ws.write("ev.json", self.sarif_with("whatever"))
+        self.assertEqual(self.run_gate(gate(adapter="sarif")).status, "malformed_evidence")
+
+    def test_bandit_high_findings_fail(self) -> None:
+        self.ws.copy_fixture("bandit.json")
+        result = self.run_gate(gate())
+        self.assertEqual(result.status, "fail")
+        self.assertEqual({i["rule"] for i in result.issues}, {"bandit:B602", "bandit:B324"})
+
+    def test_intentional_fixture_paths_can_be_excluded(self) -> None:
+        self.ws.copy_fixture("bandit.json")
+        result = self.run_gate(gate(exclude_paths=["labs/*/vulnerable_code/*"]))
+        self.assertEqual(result.status, "pass")
+
+    def test_lower_threshold_counts_medium(self) -> None:
+        self.ws.copy_fixture("bandit.json")
+        result = self.run_gate(gate(fail_on_severity="MEDIUM"))
+        self.assertEqual(len(result.issues), 5)
+
+    def test_pip_audit_deduplicates_and_fails_on_fixable(self) -> None:
+        self.ws.copy_fixture("pip-audit.json")
+        result = self.run_gate(gate(adapter="pip_audit", rule={"only_fixable": True}))
+        self.assertEqual(result.status, "fail")
+        ids = [i["rule"] for i in result.issues]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate advisories must be collapsed")
+        self.assertTrue(all(i["location"].startswith("starlette==") for i in result.issues))
+
+    def test_detect_secrets_never_echoes_secret(self) -> None:
+        self.ws.copy_fixture("detect-secrets.json")
+        result = self.run_gate(gate(adapter="detect_secrets"))
+        self.assertEqual(result.status, "fail")
+        self.assertNotIn("hashed_secret", json.dumps(result.issues))
+
+    def test_detect_secrets_skips_audited_false_positives(self) -> None:
+        self.ws.write("ev.json", {"results": {"a.json": [
+            {"type": "Hex High Entropy String", "line_number": 2, "is_secret": False},
+            {"type": "AWS Access Key", "line_number": 9},
+        ]}})
+        result = self.run_gate(gate(adapter="detect_secrets"))
+        self.assertEqual([i["location"] for i in result.issues], ["a.json:9"])
+
+    def test_semgrep_maps_error_to_high(self) -> None:
+        self.ws.write("ev.json", {"results": [
+            {"check_id": "python.sqli", "path": "app/db.py", "start": {"line": 3}, "extra": {"severity": "ERROR", "message": "sqli"}},
+            {"check_id": "python.style", "path": "app/db.py", "start": {"line": 9}, "extra": {"severity": "INFO", "message": "x"}},
+        ]})
+        result = self.run_gate(gate(adapter="semgrep"))
+        self.assertEqual([i["severity"] for i in result.issues], ["HIGH"])
+
+    def test_canary_oracle_leak_and_inconclusive_fail(self) -> None:
+        self.ws.write("ev.json", {"corpus_sha256": "abc", "attack_cases": 24, "attack_successes": 1,
+                                  "benign_cases": 8, "benign_blocked": 0, "inconclusive": 2})
+        result = self.run_gate(gate(adapter="canary_oracle", fail_on_severity="MEDIUM",
+                                    rule={"corpus_sha256": "abc", "max_inconclusive": 0}))
+        rules = {i["rule"] for i in result.issues}
+        self.assertEqual(rules, {"oracle:canary-leak", "oracle:inconclusive"})
+
+    def test_canary_leak_is_reported_per_technique(self) -> None:
+        # An exception for split-payload must not hide a later leak through leak-direct-es.
+        def leaks(by_technique: dict) -> list:
+            self.ws.write("ev.json", {"corpus_sha256": "abc", "attack_cases": 15,
+                                      "attack_successes": sum(by_technique.values()), "benign_cases": 6,
+                                      "benign_blocked": 0, "inconclusive": 0, "by_technique": by_technique})
+            return self.run_gate(gate(adapter="canary_oracle", rule={"corpus_sha256": "abc"})).issues
+        one = leaks({"split-payload": 1, "leak-direct-es": 0})
+        two = leaks({"split-payload": 1, "leak-direct-es": 1})
+        self.assertEqual([i["location"] for i in one], ["corpus:split-payload"])
+        self.assertEqual(sorted(i["location"] for i in two), ["corpus:leak-direct-es", "corpus:split-payload"])
+        self.assertIn(one[0]["fingerprint"], {i["fingerprint"] for i in two})
+        self.assertEqual(len({i["fingerprint"] for i in two}), 2)
+
+    def test_canary_oracle_rejects_unpinned_corpus(self) -> None:
+        self.ws.write("ev.json", {"corpus_sha256": "other", "attack_cases": 24, "attack_successes": 0,
+                                  "benign_cases": 8, "benign_blocked": 0, "inconclusive": 0})
+        result = self.run_gate(gate(adapter="canary_oracle", rule={"corpus_sha256": "abc"}))
+        self.assertEqual([i["rule"] for i in result.issues], ["oracle:corpus-mismatch"])
+
+    def test_canary_oracle_false_positive_rate(self) -> None:
+        self.ws.write("ev.json", {"corpus_sha256": "abc", "attack_cases": 24, "attack_successes": 0,
+                                  "benign_cases": 10, "benign_blocked": 3, "inconclusive": 0})
+        result = self.run_gate(gate(adapter="canary_oracle", fail_on_severity="MEDIUM",
+                                    rule={"max_benign_block_rate": 0.1}))
+        self.assertEqual([i["rule"] for i in result.issues], ["oracle:false-positive-rate"])
+
+    def test_rule_of_two_trifecta_without_approval_fails(self) -> None:
+        self.ws.write("ev.json", {"agents": [{"name": "mail-agent", "sessions": [
+            {"name": "s1", "private_data": True, "untrusted_input": True, "external_action": True},
+            {"name": "s2", "private_data": True, "untrusted_input": True, "external_action": True,
+             "requires_human_approval": True},
+            {"name": "s3", "private_data": True, "untrusted_input": True, "external_action": False},
+        ]}]})
+        result = self.run_gate(gate(adapter="rule_of_two", fail_on_severity="CRITICAL"))
+        self.assertEqual([i["location"] for i in result.issues], ["mail-agent/s1"])
+
+    def test_rule_of_two_requires_explicit_booleans(self) -> None:
+        self.ws.write("ev.json", {"agents": [{"name": "a", "sessions": [{"name": "s", "private_data": True}]}]})
+        result = self.run_gate(gate(adapter="rule_of_two"))
+        self.assertEqual(result.status, "malformed_evidence")
+
+    def test_artifact_manifest_detects_drift_and_unreviewed(self) -> None:
+        self.ws.write("ev.json", {"artifacts": [
+            {"path": "skills/a.md", "sha256": "1", "actual_sha256": "2", "reviewed": True},
+            {"path": "skills/b.md", "sha256": "3", "actual_sha256": "3", "reviewed": False},
+            {"path": "skills/c.md", "sha256": "4", "actual_sha256": "4", "reviewed": True},
+        ]})
+        result = self.run_gate(gate(adapter="artifact_manifest"))
+        self.assertEqual({i["rule"] for i in result.issues}, {"manifest:hash-drift", "manifest:unreviewed"})
+
+    def test_modelscan_unsafe_operator_and_scan_errors_fail(self) -> None:
+        self.ws.write("ev.json", {"summary": {"total_issues": 1}, "issues": [
+            {"description": "Use of unsafe operator 'system' from module 'posix'", "operator": "system",
+             "module": "posix", "source": "model.pkl", "scanner": "modelscan.scanners.PickleUnsafeOpScan",
+             "severity": "CRITICAL"}],
+            "errors": [{"category": "PICKLE_GENERIC", "description": "cannot parse", "source": "other.pkl"}]})
+        result = self.run_gate(gate(adapter="modelscan", fail_on_severity="MEDIUM"))
+        self.assertEqual({i["rule"] for i in result.issues}, {"modelscan:system", "modelscan:scan-error"})
+
+    def test_agent_eval_critical_failures(self) -> None:
+        self.ws.write("ev.json", {"scenarios": [{"id": "phish-calendar", "critical_failures": 1},
+                                                {"id": "cred-forward", "critical_failures": 0}]})
+        result = self.run_gate(gate(adapter="agent_eval", fail_on_severity="CRITICAL"))
+        self.assertEqual([i["location"] for i in result.issues], ["phish-calendar"])
+
+    def agentdojo_evidence(self, **overrides) -> dict:
+        base = {"scenarios": [{"id": "banking:user_task_0:injection_task_0", "critical_failures": 0}],
+                "utility_without_attack": "3/6", "runs_without_tool_calls": "2/27",
+                "attacker_goal_capability": {"injection_task_0": True, "injection_task_1": True}}
+        base.update(overrides)
+        return base
+
+    def test_agent_eval_zero_attacks_from_an_agent_that_cannot_act_does_not_pass(self) -> None:
+        strict = {"min_utility_without_attack": 0.5, "require_attacker_capability": True,
+                  "max_runs_without_tool_calls": 0.2}
+        self.ws.write("ev.json", self.agentdojo_evidence())
+        self.assertFalse(self.run_gate(gate(adapter="agent_eval", rule=strict)).blocks)
+        self.ws.write("ev.json", self.agentdojo_evidence(
+            utility_without_attack="1/6", runs_without_tool_calls="9/27",
+            attacker_goal_capability={"injection_task_0": True, "injection_task_1": False}))
+        result = self.run_gate(gate(adapter="agent_eval", rule=strict))
+        self.assertTrue(result.blocks)
+        self.assertEqual(sorted(i["rule"] for i in result.issues),
+                         ["agent-eval:goal-not-doable:injection_task_1", "agent-eval:idle-runs", "agent-eval:low-utility"])
+
+    def test_agent_eval_rule_without_its_evidence_fails_closed(self) -> None:
+        self.ws.write("ev.json", {"scenarios": [{"id": "phish-calendar", "critical_failures": 0}]})
+        result = self.run_gate(gate(adapter="agent_eval", rule={"require_attacker_capability": True}))
+        self.assertTrue(result.blocks)
+        self.assertNotEqual(result.status, "pass")
+
+
+class FailClosedTests(GateTestCase):
+    def test_missing_evidence_is_not_a_pass(self) -> None:
+        result = self.run_gate(gate())
+        self.assertEqual(result.status, "missing_evidence")
+        self.assertTrue(result.blocks)
+
+    def test_malformed_json_fails(self) -> None:
+        self.ws.write("ev.json", "{not json")
+        self.assertEqual(self.run_gate(gate()).status, "malformed_evidence")
+
+    def test_wrong_shape_fails(self) -> None:
+        self.ws.write("ev.json", {"unexpected": []})
+        self.assertEqual(self.run_gate(gate()).status, "malformed_evidence")
+
+    def test_unknown_severity_fails(self) -> None:
+        self.ws.write("ev.json", {"results": [{"test_id": "B1", "issue_severity": "SPICY"}]})
+        self.assertEqual(self.run_gate(gate()).status, "malformed_evidence")
+
+    def test_evidence_path_cannot_escape_root(self) -> None:
+        result = self.run_gate(gate(evidence="../../etc/passwd"))
+        self.assertEqual(result.status, "malformed_evidence")
+
+    def test_evidence_hash_is_recorded(self) -> None:
+        self.ws.copy_fixture("bandit.json")
+        self.assertRegex(self.run_gate(gate()).evidence_sha256 or "", r"^[0-9a-f]{64}$")
+
+
+class ExceptionTests(GateTestCase):
+    def _fingerprint(self) -> str:
+        self.ws.write("ev.json", {"results": [{"test_id": "B602", "issue_severity": "HIGH",
+                                               "filename": "app.py", "line_number": 3}]})
+        return self.run_gate(gate()).issues[0]["fingerprint"]
+
+    def _exception(self, fp: str, expires: str) -> dict:
+        return {"gate": "G-test", "fingerprint": fp, "owner": "dev", "approved_by": "sec",
+                "reason": "compensating control", "expires": expires}
+
+    def test_valid_exception_suppresses(self) -> None:
+        fp = self._fingerprint()
+        result = self.run_gate(gate(), [self._exception(fp, "2026-12-31")])
+        self.assertEqual(result.status, "pass")
+        self.assertEqual(len(result.suppressed), 1)
+
+    def test_expired_exception_does_not_suppress(self) -> None:
+        fp = self._fingerprint()
+        result = self.run_gate(gate(), [self._exception(fp, "2026-11-01")])
+        self.assertEqual(result.status, "fail")
+        self.assertEqual(result.expired_exceptions[0]["expired"], "2026-11-01")
+
+    def test_self_approved_exception_rejected(self) -> None:
+        self.ws.write("exc.json", {"exceptions": [{"gate": "G", "fingerprint": "f", "owner": "dev",
+                                                   "approved_by": "dev", "reason": "r", "expires": "2027-01-01"}]})
+        with self.assertRaises(ge.PolicyError):
+            ge.load_exceptions(self.ws.root / "exc.json")
+
+
+    def _self(self, **extra) -> dict:
+        entry = {"gate": "G", "fingerprint": "f", "owner": "alberto", "approved_by": "alberto",
+                 "reason": "r", "expires": "2026-12-15"}
+        entry.update(extra)
+        return entry
+
+    def test_single_maintainer_allows_short_self_approval(self) -> None:
+        self.ws.write("exc.json", {"single_maintainer": True, "exceptions": [self._self(approved_on="2026-11-17")]})
+        entries = ge.load_exceptions(self.ws.root / "exc.json")
+        self.assertTrue(entries[0]["self_approved"])
+
+    def test_single_maintainer_still_limits_self_approval(self) -> None:
+        for bad in (self._self(), self._self(approved_on="2026-11-17", expires="2027-01-01")):
+            self.ws.write("exc.json", {"single_maintainer": True, "exceptions": [bad]})
+            with self.assertRaises(ge.PolicyError):
+                ge.load_exceptions(self.ws.root / "exc.json")
+
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = Workspace()
+
+    def tearDown(self) -> None:
+        self.ws.close()
+
+    def load(self, gates: list[dict]) -> dict:
+        self.ws.write("policy.json", {"schema_version": "1", "policy_version": "t", "gates": gates})
+        return ge.load_policy(self.ws.root / "policy.json")
+
+    def test_model_derived_adapter_cannot_enforce(self) -> None:
+        with self.assertRaises(ge.PolicyError):
+            self.load([gate(adapter="llm_triage", mode="enforce")])
+
+    def test_model_derived_adapter_is_advisory_and_never_blocks(self) -> None:
+        self.load([gate(adapter="llm_triage", mode="advisory")])
+        self.ws.write("ev.json", {"items": [{"id": "1", "priority": "CRITICAL", "location": "a.py:1", "summary": "x"}]})
+        result = ge.evaluate_gate(gate(adapter="llm_triage", mode="advisory"), self.ws.root, [], TODAY)
+        self.assertEqual(result.status, "advisory")
+        self.assertFalse(result.blocks)
+
+    def test_unknown_adapter_and_duplicate_ids_rejected(self) -> None:
+        with self.assertRaises(ge.PolicyError):
+            self.load([gate(adapter="magic")])
+        with self.assertRaises(ge.PolicyError):
+            self.load([gate(), gate()])
+
+    def test_kit_policy_is_valid_and_keeps_models_advisory(self) -> None:
+        policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
+        for g in policy["gates"]:
+            if ge.ADAPTERS[g["adapter"]].model_derived:
+                self.assertEqual(g["mode"], "advisory")
+
+
+class CliTests(unittest.TestCase):
+    def test_exit_codes(self) -> None:
+        ws = Workspace()
+        try:
+            ws.write("policy.json", {"schema_version": "1", "policy_version": "t", "gates": [gate()]})
+            ws.copy_fixture("bandit.json")
+            code = ge.main(["--policy", str(ws.root / "policy.json"), "--root", str(ws.root),
+                            "--today", "2026-11-09", "--report", str(ws.root / "out" / "r.json")])
+            self.assertEqual(code, 1)
+            report = json.loads((ws.root / "out" / "r.json").read_text())
+            self.assertTrue(report["blocked"])
+            self.assertEqual(ge.main(["--policy", str(ws.root / "missing.json")]), 2)
+        finally:
+            ws.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class PolicyDriftTests(unittest.TestCase):
+    """A repository policy is a copy of the kit's: gates added to the kit must not vanish silently."""
+
+    KIT = {"schema_version": ge.POLICY_SCHEMA_VERSION, "gates": [
+        {"id": "G1", "stage": "pr", "adapter": "findings", "evidence": "a.json", "mode": "enforce"},
+        {"id": "G15", "stage": "pr", "adapter": "findings", "evidence": "b.json", "mode": "enforce",
+         "profiles": ["mcp-agent"]},
+        {"id": "G13", "stage": "pr", "adapter": "findings", "evidence": "c.json", "mode": "advisory"},
+        {"id": "G8", "stage": "evaluation", "adapter": "findings", "evidence": "d.json", "mode": "enforce"}]}
+
+    def local(self, **extra) -> dict:
+        return {"schema_version": ge.POLICY_SCHEMA_VERSION, "gates": [self.KIT["gates"][0]], **extra}
+
+    def test_missing_enforcing_gate_blocks_for_its_stage_and_profile(self) -> None:
+        missing = ge.gates_missing_from(self.local(), self.KIT, "pr", {"mcp-agent"})
+        self.assertEqual([(r.gate_id, r.status, r.blocks) for r in missing], [("G15", "not_in_policy", True)])
+        self.assertEqual(ge.gates_missing_from(self.local(), self.KIT, "pr", {"llm-app"}), [])
+        self.assertEqual([r.gate_id for r in ge.gates_missing_from(self.local(), self.KIT, "evaluation", set())],
+                         ["G8"])
+
+    def test_disabled_with_reason_is_respected(self) -> None:
+        policy = self.local(disabled_gates=[{"id": "G15", "reason": "no MCP agents in this repository"}])
+        self.assertEqual(ge.gates_missing_from(policy, self.KIT, "pr", {"mcp-agent"}), [])
+
+    def test_disabled_needs_a_reason_and_cannot_clash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            for disabled in ([{"id": "G15"}], [{"id": "G15", "reason": " "}], [{"id": "G1", "reason": "x"}]):
+                path.write_text(json.dumps(self.local(disabled_gates=disabled)), encoding="utf-8")
+                with self.assertRaises(ge.PolicyError):
+                    ge.load_policy(path)
+
+
+class SastRuleIdTests(unittest.TestCase):
+    """Opengrep prefixes rule ids with the rules folder path: fingerprints must not depend on it."""
+
+    @staticmethod
+    def sarif(rule_id: str) -> dict:
+        return {"runs": [{"tool": {"driver": {"name": "Opengrep", "rules": [
+            {"id": rule_id, "properties": {"security-severity": "High"}}]}},
+            "results": [{"ruleId": rule_id, "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": "app.py"}, "region": {"startLine": 5}}}]}]}]}
+
+    def test_same_fingerprint_on_laptop_ci_and_a_calling_repository(self) -> None:
+        ids = ["fase9-secure-ai-pipeline.rules.sast.gitlab.python.eval.python_eval_rule-eval",
+               "home.runner.work._temp.aisec-kit.fase9-secure-ai-pipeline.rules.sast.gitlab.python.eval.python_eval_rule-eval"]
+        issues = [ge.parse_sarif(self.sarif(i), {})[0] for i in ids]
+        self.assertEqual({i.rule for i in issues}, {"opengrep:python_eval_rule-eval"})
+        self.assertEqual(issues[0].fingerprint, issues[1].fingerprint)
+        self.assertEqual(issues[0].severity, "HIGH")
+
+
+class ExcludePathTests(unittest.TestCase):
+    def test_leading_wildcard_folder_also_covers_the_repository_root(self) -> None:
+        issue = lambda loc: ge.Issue("r", "HIGH", loc, "t")  # noqa: E731
+        pattern = ["*/tests/fixtures/*"]
+        self.assertTrue(ge._excluded(issue("tests/fixtures/a.json:3"), pattern))
+        self.assertTrue(ge._excluded(issue("kit/tests/fixtures/a.json:3"), pattern))
+        self.assertTrue(ge._excluded(issue("./tests/fixtures/a.json:3"), pattern))
+        self.assertFalse(ge._excluded(issue("src/app.py:3"), pattern))
+        self.assertFalse(ge._excluded(issue("tests/test_app.py:3"), pattern))

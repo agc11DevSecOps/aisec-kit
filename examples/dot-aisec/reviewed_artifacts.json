@@ -1,0 +1,4 @@
+{
+  "description": "System prompts, skills, tool descriptors, guardrail policies and calibrations that change model or agent behaviour. After review, re-pin with: python producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update",
+  "artifacts": []
+}
