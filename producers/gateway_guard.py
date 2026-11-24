@@ -191,6 +191,10 @@ def check_clients(root: Path, gateway_url: str, bypass: dict[str, str]) -> tuple
 
 
 def scan(root: Path, manifest_path: Path) -> dict:
+    # Declared paths are resolved below, so the root must be too: on macOS the temporary and
+    # many home folders sit behind a symlink (/var -> /private/var), and a resolved file is
+    # never "inside" an unresolved root.
+    root, manifest_path = root.resolve(), manifest_path.resolve()
     report = {"producer": "gateway-guard", "manifest": None, "clients_scanned": [], "findings": []}
     findings = report["findings"]
     if not manifest_path.is_file():

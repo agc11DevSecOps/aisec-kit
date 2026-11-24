@@ -185,7 +185,10 @@
       "ok_exit_codes": [
         0,
         1
-      ]
+      ],
+      "timeout_seconds": 180,
+      "retries": 1,
+      "network": "PyPI and its advisory service"
     },
     {
       "id": "deps-osv",
@@ -212,7 +215,10 @@
       "comment": "G3: OSV-Scanner v2.7.1 over every lockfile in git, with --no-resolve. Manifests without a lockfile become findings. osv_exclude: comma-separated globs for fixtures.",
       "requires_tools": [
         "osv-scanner"
-      ]
+      ],
+      "timeout_seconds": 180,
+      "retries": 1,
+      "network": "api.osv.dev"
     },
     {
       "id": "reviewed-artifacts",

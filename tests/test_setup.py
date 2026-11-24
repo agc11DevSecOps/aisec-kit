@@ -16,6 +16,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -201,6 +203,92 @@ class HookMessagesTest(unittest.TestCase):
         for line in ("[missing] zizmor", "fix: pip install x", "[tool_error  ] sast-opengrep", "1 missing"):
             self.assertIn(line, text)
         self.assertNotIn("noise", text)
+
+
+
+def running(pid: int) -> bool:
+    """Alive and not a zombie (a killed orphan waits for init to reap it, which some containers never do)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+class StepTimeoutTest(unittest.TestCase):
+    """A step that overruns is stopped with everything it started, and network steps get one retry."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def step(self, script: str, **extra) -> dict:
+        path = self.dir / "tool.py"
+        path.write_text(textwrap.dedent(script), encoding="utf-8")
+        return {"id": "slow", "stage": "pr", "argv": [sys.executable, str(path)], "evidence": "out.json",
+                "_skip": None, **extra}
+
+    def test_timeout_kills_the_children_too(self) -> None:
+        pidfile = self.dir / "child.pid"
+        step = self.step(f"""
+            import subprocess, sys, time
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            open({str(pidfile)!r}, "w").write(str(child.pid))
+            time.sleep(60)
+        """, timeout_seconds=2)
+        started = time.monotonic()
+        record = aisec.run_step(step, self.dir, {})
+        # Killing only the direct child leaves the grandchild holding the output pipe, and the
+        # step then waits for it: the timeout would not stop anything.
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(record["status"], "timeout")
+        child = int(pidfile.read_text())
+        time.sleep(0.2)
+        self.assertFalse(running(child), "the step's child outlived the timeout")
+
+    def test_network_step_is_retried_once_and_says_who_was_slow(self) -> None:
+        counter = self.dir / "tries"
+        step = self.step(f"""
+            import pathlib, time
+            p = pathlib.Path({str(counter)!r}); p.write_text(str(int(p.read_text() or 0) + 1) if p.exists() else "1")
+            time.sleep(60)
+        """, timeout_seconds=1, retries=1, network="PyPI")
+        record = aisec.run_step(step, self.dir, {})
+        self.assertEqual(record["status"], "timeout")
+        self.assertEqual(counter.read_text(), "2")
+        self.assertIn("PyPI answered too slowly; tried 2 times", record["detail"])
+
+    def test_network_step_that_errors_once_then_succeeds_passes(self) -> None:
+        counter = self.dir / "tries"
+        step = self.step(f"""
+            import json, pathlib, sys
+            p = pathlib.Path({str(counter)!r}); n = int(p.read_text()) + 1 if p.exists() else 1; p.write_text(str(n))
+            if n == 1:
+                sys.exit(3)  # service unreachable
+            pathlib.Path("out.json").write_text(json.dumps({{"ok": True}}))
+        """, retries=1, network="api.osv.dev", ok_exit_codes=[0])
+        record = aisec.run_step(step, self.dir, {})
+        self.assertEqual(record["status"], "ran", record)
+        self.assertEqual(counter.read_text(), "2")
+
+    def test_steps_without_network_are_not_retried(self) -> None:
+        counter = self.dir / "tries"
+        step = self.step(f"""
+            import pathlib, sys
+            p = pathlib.Path({str(counter)!r}); p.write_text("x" + (p.read_text() if p.exists() else ""))
+            sys.exit(3)
+        """, retries=1, ok_exit_codes=[0])
+        record = aisec.run_step(step, self.dir, {})
+        self.assertEqual(record["status"], "tool_error")
+        self.assertEqual(counter.read_text(), "x")
+
+    def test_network_steps_have_short_limits(self) -> None:
+        steps = {s["id"]: s for s in aisec.load_config(aisec.DEFAULT_CONFIG)["steps"]}
+        for step_id in ("deps-pip-audit", "deps-osv"):
+            self.assertLessEqual(steps[step_id]["timeout_seconds"] * (1 + steps[step_id]["retries"]), 360, step_id)
+            self.assertTrue(steps[step_id]["network"], step_id)
 
 
 if __name__ == "__main__":

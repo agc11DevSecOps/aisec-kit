@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -175,6 +176,26 @@ def tool_version(argv: list[str] | None, env: dict[str, str]) -> str | None:
     return (named[0] if named else lines[-1])[:120] if lines else None
 
 
+def run_bounded(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess:
+    """Run a step in its own process group, and kill the whole group if it overruns.
+
+    subprocess.run(timeout=...) only kills the direct child: pip-audit's pip, or a scanner's
+    workers, would be left running after the step is reported as timed out.
+    """
+    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
 def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     record = {"id": step["id"], "tool": step.get("tool", step["argv"][0]), "evidence": step["evidence"]}
     if step["_skip"]:
@@ -188,13 +209,26 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
         return {**record, "status": "tool_missing", "detail": f"{argv[0]} is not installed"}
     env = scrubbed_env(bool(step.get("needs_api_key")))
     started = time.time()
-    try:
-        completed = subprocess.run(argv, cwd=root, capture_output=True, text=True, env=env, check=False,
-                                   timeout=int(step.get("timeout_seconds", 900)))
-    except subprocess.TimeoutExpired:
-        return {**record, "status": "timeout", "seconds": round(time.time() - started, 1)}
-    except OSError as error:
-        return {**record, "status": "failed_to_start", "detail": str(error)[:200]}
+    timeout = int(step.get("timeout_seconds", 900))
+    attempts = 1 + int(step.get("retries", 0))
+    for attempt in range(1, attempts + 1):
+        if attempt > 1 and evidence.exists():
+            evidence.unlink()  # the retry's own result, or none
+        try:
+            completed = run_bounded(argv, root, env, timeout)
+        except subprocess.TimeoutExpired:
+            if attempt < attempts:
+                continue
+            detail = f"no result within {timeout} s"
+            if step.get("network"):
+                detail += f" ({step['network']} answered too slowly; tried {attempts} times)"
+            return {**record, "status": "timeout", "seconds": round(time.time() - started, 1), "detail": detail}
+        except OSError as error:
+            return {**record, "status": "failed_to_start", "detail": str(error)[:200]}
+        allowed = step.get("ok_exit_codes")
+        if allowed is None or completed.returncode in allowed or attempt == attempts or not step.get("network"):
+            break
+        # A network step that errored (service unreachable, rate limit): one more try.
     allowed = step.get("ok_exit_codes")
     if allowed is not None and completed.returncode not in allowed:
         # The tool failed (network, crash, bad input). Some scanners still write a valid,

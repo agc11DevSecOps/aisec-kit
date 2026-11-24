@@ -108,5 +108,6 @@ jobs:
 | `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | `rm -rf ~/.venvs/aisec-tools && python3.12 tools/bootstrap.py --repo .` |
 | `bootstrap: … exists and is not the aisec hook` | The repository already has a pre-commit hook | Chain it yourself, or `--force` to replace it |
 | `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |
+| `[timeout] deps-pip-audit` or `deps-osv`, "answered too slowly" | PyPI or api.osv.dev did not answer within 180 s, twice | Rerun the job; the pip-audit gate is advisory, the OSV gate blocks until it gets an answer |
 | `kit_ref must be a 40-character commit SHA` | A branch or tag was given | Use the commit SHA |
 | Checkout of the kit fails in CI | Private kit without `kit_token` | Add the secret as in section 5 |

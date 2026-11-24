@@ -165,6 +165,14 @@ class GatewayGuardTests(unittest.TestCase):
         self.write_manifest()
         self.assertIn("declared-file-missing", self.blocking())
 
+    def test_a_root_reached_through_a_symlink_is_scanned_like_the_real_one(self) -> None:
+        # macOS: /var is a symlink to /private/var, so temporary and some home folders are too.
+        link = Path(self.tmp.name + "-link")
+        link.symlink_to(self.root, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        report = gateway_guard.scan(link, link / ".aisec" / "mcp-gateway.json")
+        self.assertEqual({f["rule"] for f in report["findings"] if f["severity"] in ("HIGH", "CRITICAL")}, set())
+
 
 class WiringTests(unittest.TestCase):
     def test_g15_runs_for_mcp_agents(self) -> None:
@@ -174,6 +182,7 @@ class WiringTests(unittest.TestCase):
         config = json.loads((KIT / "config" / "aisec.config.json").read_text(encoding="utf-8"))
         step = next(s for s in config["steps"] if s["id"] == "mcp-gateway")
         self.assertEqual(step["evidence"].rsplit("/", 1)[-1], gate["evidence"].rsplit("/", 1)[-1])
+
 
 
 if __name__ == "__main__":
