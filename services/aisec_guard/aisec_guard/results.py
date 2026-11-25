@@ -17,7 +17,7 @@ import hashlib
 import json
 from collections.abc import Callable
 
-WITHHELD = "[resultado retirado: instrucción detectada]"
+WITHHELD = "[result withheld: instruction detected]"
 
 
 def _sha(text: str) -> str:

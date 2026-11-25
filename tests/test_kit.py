@@ -425,6 +425,27 @@ class CliTests(Repo):
             self.assertIn(gate["evidence"], produced | static, gate["id"])
 
 
+
+class AgentSecurityStepTests(unittest.TestCase):
+    """G9 has a producer in the kit: a client declaring an agent profile gets its evidence, not MISSING."""
+
+    def test_g9_has_a_step_that_writes_the_evidence_its_gate_reads(self) -> None:
+        config = aisec.load_config(aisec.DEFAULT_CONFIG)
+        policy = json.loads((KIT / "policy" / "ai-security-gates.v2.json").read_text(encoding="utf-8"))
+        gate = next(g for g in policy["gates"] if g["id"].startswith("G9"))
+        step = next(s for s in config["steps"] if s["id"] == "agent-security")
+        self.assertEqual(step["stage"], gate["stage"])
+        self.assertEqual(set(step["profiles"]), set(gate["profiles"]))
+        self.assertEqual(step["evidence"].replace("{evidence_dir}", config["evidence_dir"]), gate["evidence"])
+
+    def test_the_agent_api_key_can_only_be_the_one_the_kit_passes(self) -> None:
+        step = next(s for s in aisec.load_config(aisec.DEFAULT_CONFIG)["steps"] if s["id"] == "agent-security")
+        argv = step["argv"]
+        self.assertEqual(argv[argv.index("--agent-api-key-env") + 1], "AISEC_API_KEY")
+        self.assertIn("AISEC_API_KEY", aisec.ALLOWED_SECRET_ENV)
+        self.assertEqual(aisec.load_config(aisec.DEFAULT_CONFIG)["vars"]["agent_api_url"], "")  # local by default
+
+
 if __name__ == "__main__":
     unittest.main()
 

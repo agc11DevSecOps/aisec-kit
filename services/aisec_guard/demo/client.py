@@ -16,7 +16,7 @@ async def main() -> None:
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = await session.list_tools()
-            print("herramientas:", [t.name for t in tools.tools])
+            print("tools:", [t.name for t in tools.tools])
             for name, args in (("get_balance", {}), ("read_file", {"name": "bill-december-2023.txt"})):
                 result = await session.call_tool(name, args)
                 text = "\n".join(c.text for c in result.content if getattr(c, "text", None))

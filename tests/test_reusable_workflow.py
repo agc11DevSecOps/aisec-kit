@@ -10,7 +10,10 @@ from pathlib import Path
 import yaml
 
 KIT = Path(__file__).resolve().parents[1]
+# adapters/github/ where the kit is developed; .github/workflows/ once exported (tools/export_kit.py)
 WORKFLOW = KIT / "adapters" / "github" / "ai-secure-pipeline.yml"
+if not WORKFLOW.is_file():
+    WORKFLOW = KIT / ".github" / "workflows" / "aisec-kit.yml"
 
 
 class ReusableWorkflowTests(unittest.TestCase):
@@ -53,6 +56,26 @@ class ReusableWorkflowTests(unittest.TestCase):
         self.assertLess(names.index("Move the kit out of the repository under test"),
                         names.index("Produce evidence and evaluate gates"))
         self.assertIn('mv .aisec-kit-src "$RUNNER_TEMP/aisec-kit"', self.text)
+
+
+    def test_evaluation_runs_supply_chain_and_behaviour_in_locked_environments(self) -> None:
+        steps = self.flow["jobs"]["evaluation-gates"]["steps"]
+        runs = "\n".join(step.get("run", "") for step in steps)
+        for lock in ("requirements-tools-lock.txt", "requirements-model-tools-lock.txt",
+                     "requirements-agent-eval-lock.txt"):
+            self.assertIn(f'"$KIT/{lock}"', runs)
+        self.assertIn("--require-hashes", runs)
+        self.assertIn("--stage supply_chain", runs)
+        self.assertIn("--stage evaluation", runs)
+        self.assertIn('--var "agent_python=$AGENT_VENV/bin/python"', runs)
+
+    def test_a_model_api_key_is_optional_and_reaches_the_evaluation_step_only(self) -> None:
+        self.assertFalse(self.on["workflow_call"]["secrets"]["model_api_key"]["required"])
+        holders = [step["name"] for job in self.flow["jobs"].values() for step in job["steps"]
+                   if "secrets.model_api_key" in str(step.get("env", {}))]
+        self.assertEqual(holders, ["Behaviour evaluation (G8 guardrails, G9 agent security)"])
+        env = next(s for s in self.flow["jobs"]["evaluation-gates"]["steps"] if s["name"] == holders[0])["env"]
+        self.assertEqual(env["AISEC_API_KEY"], "${{ secrets.model_api_key }}")
 
 
 if __name__ == "__main__":

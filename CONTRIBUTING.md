@@ -17,6 +17,8 @@ aisec-kit is maintained by Alberto Galán (Neocupsec). Thank you for helping. Th
 5. **Keep the architecture true.** A change to a gate, a stage, a port, a pinned tool, a
    platform or a network call updates docs/ARCHITECTURE.md in the same pull request.
    `tests/test_architecture_doc.py` compares the document with the configuration and fails
-   when they disagree; extend it when you add something the document describes.
+   when they disagree; extend it when you add something the document describes. A new file
+   gets its line in docs/INVENTORY.md (what it is for, what uses it, what tests it):
+   `tests/test_inventory.py` fails on a file nobody listed.
 
 Security problems: see SECURITY.md, not the issue tracker.

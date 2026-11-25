@@ -11,8 +11,10 @@
 #         kit_path: "."              # folder of the kit inside that repository
 #         profiles: ""               # empty: read .aisec/profiles.json of the calling repository
 #         requirements: "requirements.txt"
+#         run_evaluation: false      # true: supply chain and evaluation on a self-hosted runner labelled ai-eval
 #       secrets:
 #         kit_token: ${{ secrets.AISEC_KIT_TOKEN }}   # only if the kit repository is private
+#         model_api_key: ${{ secrets.AISEC_MODEL_API_KEY }}   # only for a remote model API in the evaluation
 #
 # Copy this file to .github/workflows/aisec-kit.yml in the repository that hosts the kit.
 # All logic lives in aisec.py; this file checks out the kit at a commit SHA, installs
@@ -51,6 +53,9 @@ on:
     secrets:
       kit_token:
         description: "Only if kit_repository is private: a read-only token for it (fine-grained, Contents: read, that repository only)"
+        required: false
+      model_api_key:
+        description: "Only for a remote model API in the evaluation (G9's agent, G8's target): synthetic data only, or the data owner's written permission"
         required: false
 
 permissions:
@@ -138,19 +143,51 @@ jobs:
           path: .aisec-kit-src
           token: ${{ secrets.kit_token || github.token }}
           persist-credentials: false
-      - name: Evaluate
+      - name: Environments from the hash-locked files (kept on the runner while each lock is unchanged)
         env:
           KIT_PATH: ${{ inputs.kit_path }}
-          PROFILES: ${{ inputs.profiles }}
         run: |
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/aisec-kit" && mv .aisec-kit-src "$RUNNER_TEMP/aisec-kit"
           KIT="$RUNNER_TEMP/aisec-kit/$KIT_PATH"
-          python3.12 -m venv "$RUNNER_TEMP/kit-venv"
-          "$RUNNER_TEMP/kit-venv/bin/python" -m pip install -q --require-hashes -r "$KIT/requirements-tools-lock.txt"
-          args=(run --stage evaluation --root . --summary "$GITHUB_STEP_SUMMARY")
+          base="$HOME/aisec-venvs"; mkdir -p "$base"
+          make_venv() {
+            local name="$1" lock="$2" dir
+            dir="$base/$name-$(sha256sum "$lock" | cut -c1-16)"
+            if [ ! -x "$dir/bin/python" ]; then
+              rm -rf "$base/$name-"*
+              python3.12 -m venv "$dir"
+              "$dir/bin/python" -m pip install -q --require-hashes -r "$lock"
+            fi
+            echo "$dir"
+          }
+          {
+            echo "KIT=$KIT"
+            echo "KIT_VENV=$(make_venv kit "$KIT/requirements-tools-lock.txt")"
+            echo "MODEL_VENV=$(make_venv model "$KIT/requirements-model-tools-lock.txt")"
+            echo "AGENT_VENV=$(make_venv agent "$KIT/requirements-agent-eval-lock.txt")"
+          } >> "$GITHUB_ENV"
+      - name: Supply chain (G6 model admission; own-models profile)
+        env:
+          PROFILES: ${{ inputs.profiles }}
+        run: |
+          set -euo pipefail
+          args=(run --stage supply_chain --root . --summary "$GITHUB_STEP_SUMMARY")
           [ -n "$PROFILES" ] && args+=(--profiles "$PROFILES")
-          "$RUNNER_TEMP/kit-venv/bin/python" "$KIT/aisec.py" "${args[@]}"
+          PATH="$MODEL_VENV/bin:$PATH" "$KIT_VENV/bin/python" "$KIT/aisec.py" "${args[@]}"
+      - name: Behaviour evaluation (G8 guardrails, G9 agent security)
+        # Variables (eval_target, agent_model, ...) come from the calling repository's .aisec/vars.json.
+        # AISEC_API_KEY reaches only the steps that declare needs_api_key, and only if the caller passed it.
+        if: success() || failure()
+        env:
+          PROFILES: ${{ inputs.profiles }}
+          AISEC_API_KEY: ${{ secrets.model_api_key }}
+        run: |
+          set -euo pipefail
+          args=(run --stage evaluation --root . --summary "$GITHUB_STEP_SUMMARY"
+                --var "agent_python=$AGENT_VENV/bin/python")
+          [ -n "$PROFILES" ] && args+=(--profiles "$PROFILES")
+          "$KIT_VENV/bin/python" "$KIT/aisec.py" "${args[@]}"
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

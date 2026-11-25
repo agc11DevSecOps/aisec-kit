@@ -18,3 +18,12 @@ single policy with file evidence, fail-closed, local by default:
   with Python 3.12, installs the pinned binaries and the pre-commit hook; `aisec.py doctor` names
   a wrong Python or a missing tool with its fix before any gate runs. docs/QUICKSTART.md covers
   setup, CI and troubleshooting.
+- **Evaluation in the reusable workflow:** the self-hosted job runs `supply_chain` (G6) and
+  `evaluation` (G8, G9) in environments built from their locks; G9 has a step of its own
+  (AgentDojo, agent local by default); an optional `model_api_key` secret for a remote API.
+- **G15 end to end in CI:** the pinned agentgateway, aisec-guard and a poisoned MCP server; with
+  aisec-guard stopped, the gateway denies (failClosed).
+- **G13 local by default:** Ollama or any OpenAI-compatible endpoint; remote APIs read the kit's
+  `AISEC_API_KEY`. Its output is in English.
+- **The doctor checks the tool environment against its lock** (producers/env_drift.py).
+- **docs/INVENTORY.md:** every file, what it is for, what uses it and what tests it, kept true by a test.

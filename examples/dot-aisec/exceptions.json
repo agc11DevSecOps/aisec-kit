@@ -1,1 +1,4 @@
-{"exceptions": []}
+{
+  "description": "Accepted findings, each with gate, fingerprint (from the report), owner, approved_by (someone other than the owner), reason and expires (YYYY-MM-DD). A one-person repository sets \"single_maintainer\": true; its self-approved exceptions also need approved_on and last at most 30 days.",
+  "exceptions": []
+}

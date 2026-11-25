@@ -54,6 +54,18 @@ class PackagingTests(unittest.TestCase):
             self.assertIn(needle, notice)
         self.assertTrue((KIT / "services" / "aisec_guard" / "proto" / "SOURCE.json").is_file())
 
+    def test_security_reports_go_through_github_only(self) -> None:
+        text = packaged("packaging/SECURITY.md").read_text(encoding="utf-8")
+        self.assertIn("Alberto Galán (Neocupsec)", text)
+        self.assertIn("GitHub only", text)
+        self.assertNotRegex(text, r"[\w.+-]+@[\w-]+\.[\w.]+")  # no email address
+
+    def test_readme_points_at_docs_that_exist(self) -> None:
+        text = (KIT / "README.md").read_text(encoding="utf-8")
+        for doc in re.findall(r"docs/[A-Z]+\.md", text):
+            self.assertTrue((KIT / doc).is_file(), doc)
+        self.assertTrue({"docs/QUICKSTART.md", "docs/ARCHITECTURE.md", "docs/INVENTORY.md"} <= set(re.findall(r"docs/[A-Z]+\.md", text)))
+
     def test_contributing_requires_dco_and_ci_enforces_it(self) -> None:
         self.assertIn("git commit -s", packaged("packaging/CONTRIBUTING.md").read_text(encoding="utf-8"))
         ci = yaml.safe_load(packaged("packaging/github/workflows/ci.yml").read_text(encoding="utf-8"))
@@ -81,6 +93,11 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(sorted(runs), suites)
         guard = runs["services/aisec_guard"]
         self.assertIn("--require-hashes -r requirements-guard-lock.txt", guard)
+        self.assertIn("install_binary.py agentgateway", guard)  # the end-to-end test runs, never skips
+        job = next(j for j in ci["jobs"].values() if any(s.get("working-directory") == "services/aisec_guard"
+                                                       for s in j.get("steps", [])))
+        step = next(s for s in job["steps"] if s.get("working-directory") == "services/aisec_guard")
+        self.assertEqual(step["env"]["AISEC_E2E"], "1")
 
     def test_first_run_is_proven_on_every_supported_platform(self) -> None:
         ci = yaml.safe_load(packaged("packaging/github/workflows/ci.yml").read_text(encoding="utf-8"))

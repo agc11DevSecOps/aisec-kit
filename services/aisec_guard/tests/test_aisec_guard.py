@@ -93,6 +93,7 @@ class CleanResultTests(unittest.TestCase):
         self.assertIsNone(clean_tool_result(result, marker_flag, screen.scrub, non_text="pass")[0])
         cleaned, _ = clean_tool_result(result, marker_flag, screen.scrub, non_text="withhold")
         self.assertEqual(cleaned["content"], [{"type": "text", "text": WITHHELD}])
+        self.assertEqual(WITHHELD, "[result withheld: instruction detected]")  # what the client's agent reads
 
 
 class ExtMcpContractTests(unittest.TestCase):

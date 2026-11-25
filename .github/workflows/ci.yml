@@ -36,7 +36,8 @@ jobs:
   guard-tests:
     # aisec-guard is deployed on its own, next to agentgateway, so it has its own hash-locked
     # environment (grpcio, protobuf, mcp) and its own tests: the ExtMcp contract over real
-    # gRPC, fail-closed paths, result cleaning, the vendored proto pin. No model needed.
+    # gRPC, fail-closed paths, result cleaning, the vendored proto pin, and the whole path end
+    # to end with the pinned agentgateway binary. No model needed.
     name: aisec-guard tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -49,13 +50,18 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
         with:
           python-version: "3.12"
-      - name: Run the aisec-guard tests in its own environment
+      - name: Run the aisec-guard tests in its own environment, end to end with the real agentgateway
+        # AISEC_E2E=1: the end-to-end test (agentgateway + aisec-guard + a poisoned MCP server, then
+        # aisec-guard stopped to prove failClosed) must run here; it may only be skipped elsewhere.
         working-directory: services/aisec_guard
+        env:
+          AISEC_E2E: "1"
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/guard"
           "$RUNNER_TEMP/guard/bin/python" -m pip install -q --require-hashes -r requirements-guard-lock.txt
-          "$RUNNER_TEMP/guard/bin/python" -m unittest discover -s tests -v
+          python ../../tools/install_binary.py agentgateway --dest "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/guard/bin/python" -m unittest discover -s tests -v
 
   first-run:
     # What a new user does, on every platform the kit supports: bootstrap from nothing,

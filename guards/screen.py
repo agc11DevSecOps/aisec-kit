@@ -56,7 +56,7 @@ def screen(text: str, channel: str = "user", scope: list[str] | None = None,
     return {"decision": decision, "layers": layers}
 
 
-REMOVED = "[contenido retirado: instrucción detectada]"
+REMOVED = "[content removed: instruction detected]"
 
 
 def scrub(text: str, flagged: Callable[[str], bool], min_lines: int = 1, max_calls: int = 64) -> dict:

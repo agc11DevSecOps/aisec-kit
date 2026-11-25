@@ -68,13 +68,16 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(manifest["kit_path"], "kit")
         for path in ("aisec.py", "README.md", "tests/test_x.py", "LICENSE", "NOTICE", ".gitignore",
                      ".github/workflows/ci.yml", ".github/workflows/aisec-kit.yml", ".aisec/profiles.json",
-                     "adapters/github/ai-secure-pipeline.yml", ".secrets.baseline", "EXPORT.json"):
+                     ".secrets.baseline", "EXPORT.json"):
             self.assertTrue((self.out / path).is_file(), path)
+        # The reusable workflow exists once in the kit, where callers point their `uses:` line.
+        self.assertFalse((self.out / "adapters/github/ai-secure-pipeline.yml").exists())
         self.assertEqual((self.out / ".github/workflows/aisec-kit.yml").read_text(), "name: reusable\n")
         self.assertEqual(export_kit.verify(self.out, self.kit), [])
 
     def test_lab_history_and_other_phases_are_left_out(self) -> None:
         manifest = self.export()
+        self.assertFalse((self.out / "DOCUMENTACION.md").exists())
         self.assertFalse((self.out / "BITACORA.md").exists())
         self.assertFalse((self.out / "progress").exists())
         self.assertFalse((self.out / "results").exists())
@@ -127,6 +130,12 @@ class ExportTests(unittest.TestCase):
         manifest["files"]["aisec.py"]["sha256"] = export_kit.sha256(b"forged\n")
         (self.out / "EXPORT.json").write_text(json.dumps(manifest), encoding="utf-8")
         self.assertIn("differs from kit/aisec.py", "\n".join(export_kit.verify(self.out, self.kit)))
+
+    def test_the_kit_describes_its_reviewed_artifacts_in_its_own_words(self) -> None:
+        lab = {"description": "Instrucciones de agentes (texto del laboratorio)", "artifacts": []}
+        self.assertEqual(export_kit.reviewed_for_kit(lab, "kit")["description"], export_kit.REVIEWED_DESCRIPTION)
+        example = json.loads((export_kit.KIT / "examples/dot-aisec/reviewed_artifacts.json").read_text())
+        self.assertEqual(export_kit.REVIEWED_DESCRIPTION, example["description"])
 
     def test_cli_exports_verifies_and_fails_closed(self) -> None:
         real_kit, export_kit.KIT = export_kit.KIT, self.kit

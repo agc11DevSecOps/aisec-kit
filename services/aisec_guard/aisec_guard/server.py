@@ -6,7 +6,7 @@ agentgateway calls CheckRequest before a tools/call reaches the MCP server and C
 it returns. This server:
   - request phase: denies tools listed in `deny_tools` (Cedar policies come in a later version);
   - response phase: screens every text the agent would read and scrubs the lines that carry an
-    instruction (fase 9 guards), returning a still-valid MCP result.
+    instruction (the kit's guards), returning a still-valid MCP result.
 Fail closed: any internal error answers PERMISSION_DENIED, and agentgateway should run this
 processor with failureMode: failClosed so an unreachable server also denies.
 
@@ -40,7 +40,7 @@ def audit(event: str, **fields) -> None:
 
 
 def load_guards(guards_dir: str | None):
-    """The fase 9 guards (screen, intent_guard) are plain modules; the image copies them alongside."""
+    """The kit's guards (screen, intent_guard) are plain modules; the image copies them alongside."""
     here = Path(__file__).resolve()
     candidates = [Path(guards_dir)] if guards_dir else [here.parents[1] / "guards", here.parents[3] / "guards"]
     for c in candidates:

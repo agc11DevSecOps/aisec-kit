@@ -30,8 +30,11 @@ import sys
 from pathlib import Path, PurePosixPath
 
 KIT = Path(__file__).resolve().parents[1]
-# Lab history, lab measurements and the older Spanish document (DOCUMENTACION.md replaces it).
-EXCLUDED = ("BITACORA.md", "FASE9.md", "Doc_ES", "progress/*", "results/*", "packaging/*", "*__pycache__*", "*.pyc")
+# Lab history and measurements, and the lab's Spanish documents. packaging/* and the reusable
+# workflow's source are not copied as they are: PACKAGING puts each where a repository needs it,
+# so the exported kit holds the workflow once, at .github/workflows/aisec-kit.yml.
+EXCLUDED = ("BITACORA.md", "FASE9.md", "DOCUMENTACION.md", "Doc_ES", "progress/*", "results/*", "packaging/*",
+            "adapters/github/*", "*__pycache__*", "*.pyc")
 PACKAGING = {
     "packaging/LICENSE": "LICENSE",
     "packaging/NOTICE": "NOTICE",
@@ -48,6 +51,9 @@ PACKAGING = {
 MANIFEST = "EXPORT.json"
 BASELINE = ".secrets.baseline"
 REVIEWED = ".aisec/reviewed_artifacts.json"
+REVIEWED_DESCRIPTION = ("System prompts, skills, tool descriptors, guardrail policies and calibrations that change "
+                        "model or agent behaviour. After review, re-pin with: python producers/hash_manifest.py "
+                        "--root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update")
 
 
 class ExportError(Exception):
@@ -88,6 +94,8 @@ def reviewed_for_kit(source: dict, prefix: str) -> dict:
     """G7 entries under the kit folder only, prefix removed: what was reviewed stays reviewed,
     with the same hash, and nothing becomes reviewed that was not."""
     out = dict(source)
+    # The lab's description speaks of the lab (in Spanish, with the lab's paths): the kit's own.
+    out["description"] = REVIEWED_DESCRIPTION
     out["artifacts"] = []
     for entry in source.get("artifacts") or []:
         path = str(entry.get("path", ""))

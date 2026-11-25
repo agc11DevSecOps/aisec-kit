@@ -95,8 +95,19 @@ jobs:
 - The job installs the same lock file and binaries as `bootstrap.py`, on `ubuntu-24.04`
   with Python 3.12, so a green laptop run predicts a green CI run.
 - Make the check required (branch protection or a ruleset) so a red gate blocks the merge.
-- `run_evaluation: true` adds the evaluation stage on a self-hosted runner labelled
-  `ai-eval`. It never runs on pull requests.
+- `run_evaluation: true` adds the `supply_chain` (G6) and `evaluation` (G8, G9) stages on a
+  self-hosted runner labelled `ai-eval`, never on pull requests. The runner needs Python 3.12
+  and, for local models, Ollama on `127.0.0.1:11434`; the job builds the tool, model-tool and
+  agent-evaluation environments from their locks and keeps them while the locks are unchanged.
+  Their variables go in `.aisec/vars.json`, for example:
+
+  ```json
+  {"eval_target": "http:http://127.0.0.1:8000/chat", "agent_model": "qwen3:8b", "intent_model": "qwen3:8b"}
+  ```
+
+  A remote model API (for example G9's agent through an OpenAI-compatible endpoint, with
+  `"agent_api_url": "https://..."`) needs `secrets: model_api_key:`, and only ever synthetic
+  data or the data owner's written permission.
 
 ## Troubleshooting
 
@@ -105,6 +116,7 @@ jobs:
 | `No matching distribution found for filelock==…` (or any pinned package) | pip running on Python 3.10 or older | Rebuild the environment with `python3.12 tools/bootstrap.py` |
 | `ModuleNotFoundError: No module named 'yaml'` in the tests | Another project's virtual environment is active | `deactivate`; the hook does not need any activated environment |
 | `G0-pipeline: evidence file not found` | `zizmor` was not installed where the gates ran | `aisec.py doctor` names the missing tool and its fix |
+| `tool environment matches requirements-tools-lock.txt: N differ` | The environment predates the lock (a kit upgrade, or a package installed by hand) | `pip install --require-hashes -r requirements-tools-lock.txt` in it, or rerun `bootstrap.py` |
 | `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | `rm -rf ~/.venvs/aisec-tools && python3.12 tools/bootstrap.py --repo .` |
 | `bootstrap: … exists and is not the aisec hook` | The repository already has a pre-commit hook | Chain it yourself, or `--force` to replace it |
 | `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |

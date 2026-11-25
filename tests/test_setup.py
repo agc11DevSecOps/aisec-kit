@@ -56,6 +56,7 @@ class DoctorTest(unittest.TestCase):
         out = io.StringIO()
         env = {"PATH": path if path is not None else str(self.bin)}
         with mock.patch.dict(os.environ, env), mock.patch.object(aisec, "use_own_bin_dir"), \
+                mock.patch.object(aisec, "environment_row", return_value=("tool environment", "ok", "")), \
                 contextlib.redirect_stdout(out):
             code = aisec.main(["doctor", "--root", str(self.root), *extra])
         return code, out.getvalue()
@@ -103,6 +104,27 @@ class DoctorTest(unittest.TestCase):
         self.assertNotIn("modelscan", plain)
         self.assertIn("[missing] modelscan", models)
         self.assertIn("requirements-model-tools-lock.txt", models)
+
+    def test_an_environment_that_drifted_from_the_lock_is_named_with_its_fix(self) -> None:
+        sys.path.insert(0, str(KIT / "producers"))
+        import env_drift
+        lock = KIT / "requirements-tools-lock.txt"
+        pins = env_drift.lock_pins(lock.read_text(encoding="utf-8"))
+        old = dict(pins, bandit="1.0.0")
+        old.pop("zizmor")
+        with mock.patch.object(aisec.sys, "prefix", "/venv"), mock.patch.object(aisec.sys, "base_prefix", "/usr"), \
+                mock.patch.object(env_drift, "installed", return_value={**old, "something-else": "1"}):
+            check, status, fix = aisec.environment_row(lock)
+        self.assertEqual(status, "missing")
+        self.assertIn("2 differ", check)
+        self.assertIn(f"bandit 1.0.0 (lock {pins['bandit']})", check)
+        self.assertIn("zizmor missing", check)
+        self.assertIn("--require-hashes -r requirements-tools-lock.txt", fix)
+        with mock.patch.object(aisec.sys, "prefix", "/venv"), mock.patch.object(aisec.sys, "base_prefix", "/usr"), \
+                mock.patch.object(env_drift, "installed", return_value={**pins, "extra": "1"}):
+            self.assertEqual(aisec.environment_row(lock)[1], "ok")  # extras are not drift
+        with mock.patch.object(aisec.sys, "prefix", "/usr"), mock.patch.object(aisec.sys, "base_prefix", "/usr"):
+            self.assertEqual(aisec.environment_row(lock)[1], "skip")
 
     def test_other_commands_still_need_a_stage(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:

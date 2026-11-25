@@ -6,8 +6,9 @@
 G3 audits the versions a lockfile pins. That says nothing about a developer's
 virtual environment, which may predate the lock: on 2026-11-17 an old venv still
 had transformers 4.53.2 (15 advisories) while requirements asked for >=5.10.0,
-and every gate was green. This is not a CI gate (CI builds from the lock); run
-it before committing, or from a pre-commit hook.
+and every gate was green. Not a CI gate (CI builds from the lock): `aisec.py doctor`,
+and so the pre-commit hook, runs it on the kit's own tool environment; run it by hand on
+an application's environment.
 
     python3 producers/env_drift.py --python ~/.venvs/app/bin/python --lock requirements-lock.txt
 

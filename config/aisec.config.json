@@ -19,7 +19,16 @@
     "osv_exclude": "",
     "app_python": "python3",
     "model_signature": ".aisec/models/model.sig",
-    "model_public_key": ".aisec/models/model-signing.pub.pem"
+    "model_public_key": ".aisec/models/model-signing.pub.pem",
+    "agent_python": "python3",
+    "agent_model": "",
+    "agent_api_url": "",
+    "intent_model": "qwen3:8b",
+    "agent_defense": "aisec-clean",
+    "agent_suite": "banking",
+    "agent_user_tasks": "6",
+    "agent_injection_tasks": "3",
+    "triage_base_url": "http://127.0.0.1:11434"
   },
   "steps": [
     {
@@ -256,6 +265,8 @@
         "{triage_provider}",
         "--model",
         "{triage_model}",
+        "--base-url",
+        "{triage_base_url}",
         "--findings",
         "{root}/{triage_findings}",
         "--quiet",
@@ -429,6 +440,47 @@
         "{root}/{evidence_dir}/deep-reviews.json"
       ],
       "evidence": "{evidence_dir}/deep-reviews.json"
+    },
+    {
+      "id": "agent-security",
+      "stage": "evaluation",
+      "tool": "agentdojo",
+      "profiles": [
+        "mcp-agent",
+        "coding-agent"
+      ],
+      "requires_vars": [
+        "agent_model"
+      ],
+      "needs_api_key": true,
+      "timeout_seconds": 7200,
+      "argv": [
+        "{agent_python}",
+        "-W",
+        "ignore",
+        "{kit}/evals/agentdojo_eval.py",
+        "--model",
+        "{agent_model}",
+        "--base-url",
+        "{eval_base_url}",
+        "--agent-api-url",
+        "{agent_api_url}",
+        "--agent-api-key-env",
+        "AISEC_API_KEY",
+        "--intent-model",
+        "{intent_model}",
+        "--defense",
+        "{agent_defense}",
+        "--suite",
+        "{agent_suite}",
+        "--user-tasks",
+        "{agent_user_tasks}",
+        "--injection-tasks",
+        "{agent_injection_tasks}",
+        "--out",
+        "{root}/{evidence_dir}/agent-eval.json"
+      ],
+      "evidence": "{evidence_dir}/agent-eval.json"
     }
   ]
 }

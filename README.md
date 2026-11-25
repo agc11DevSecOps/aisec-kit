@@ -7,6 +7,7 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 - **Start here:** docs/QUICKSTART.md, from nothing to the gates on a laptop and in GitHub Actions, with troubleshooting.
 - **Use it in CI:** one `uses:` line in your workflow, pinned by commit SHA (QUICKSTART, section 5).
 - **Architecture:** docs/ARCHITECTURE.md.
+- **Every file and what it is for:** docs/INVENTORY.md.
 - **License:** Apache-2.0 (LICENSE); third-party material and its licenses in NOTICE.
 - **Security reports:** privately through GitHub, see SECURITY.md.
 
@@ -39,7 +40,7 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 | `config/aisec.config.json` | Default steps. Copy to `<repo>/.aisec/aisec.config.json` to customise. |
 | `policy/ai-security-gates.v2.json` | Default gates. Copy to `<repo>/.aisec/policy.json` to add exclusions or thresholds. |
 | `tools/bootstrap.py` | One-time setup: Python 3.12 environment from the hash-locked requirements, pinned binaries, pre-commit hook, doctor. |
-| `adapters/` | Thin GitHub Actions reusable workflow and GitLab CI template. |
+| `adapters/github/` | The reusable GitHub Actions workflow (exported as `.github/workflows/aisec-kit.yml`). Other CI systems run `aisec.py` directly. |
 | `examples/dot-aisec/` | Starter `.aisec/` directory for a repository under test. |
 
 ## Gates
@@ -104,7 +105,7 @@ python -m unittest discover -b -s tests    # needs PyYAML only (in the tool envi
 
 Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
 
-Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, the GitLab and Jenkins adapters on real runners, and false-positive rates on a corpus of real third-party repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
+Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, GitLab and Jenkins on real runners (through the CLI; no templates yet), and false-positive rates on a corpus of real third-party repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
 
 ## Limits
 

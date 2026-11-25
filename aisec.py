@@ -110,6 +110,7 @@ def doctor(steps: list[dict], variables: dict[str, str]) -> list[tuple[str, str,
         rows.append(("PyYAML", "ok", ""))
     except ImportError:
         rows.append(("PyYAML", "missing", "pip install --require-hashes -r requirements-tools-lock.txt"))
+    rows.append(environment_row(KIT / "requirements-tools-lock.txt"))
     seen = set()
     for step in steps:
         if step["_skip"]:
@@ -123,6 +124,31 @@ def doctor(steps: list[dict], variables: dict[str, str]) -> list[tuple[str, str,
             seen.add(tool)
             rows.append(_tool_row(tool))
     return rows
+
+
+def environment_row(lock: Path) -> tuple[str, str, str]:
+    """Does this interpreter's environment hold exactly what the lock pins? (producers/env_drift.py)
+
+    A tool environment that predates the lock passes every other check and still runs old
+    scanners; this row catches it. Extra packages are not drift: one environment may serve
+    several locks (bootstrap adds the model tools to it for own-models).
+    """
+    name = f"tool environment matches {lock.name}"
+    if sys.prefix == sys.base_prefix:
+        return (f"{name}: not a virtual environment ({sys.executable})", "skip", "")
+    sys.path.insert(0, str(KIT / "producers"))
+    import env_drift
+    try:
+        drift = env_drift.compare(env_drift.lock_pins(lock.read_text(encoding="utf-8")),
+                                  env_drift.installed(sys.executable))
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        return (f"{name}: cannot check ({error})", "missing", "python3.12 tools/bootstrap.py")
+    wrong = [f"{n} {have} (lock {want})" for n, have, want in drift["different"]] + \
+            [f"{n} missing" for n in drift["missing"]]
+    if not wrong:
+        return (name, "ok", "")
+    return (f"{name}: {len(wrong)} differ: {', '.join(wrong[:3])}{' ...' if len(wrong) > 3 else ''}", "missing",
+            f"pip install --require-hashes -r {lock.name} (or rerun python3.12 tools/bootstrap.py)")
 
 
 def _tool_row(tool: str) -> tuple[str, str, str]:

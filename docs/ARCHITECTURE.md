@@ -22,7 +22,7 @@ The kit has three layers. Only the first is required.
 | --- | --- | --- |
 | `pr` | Hosted runner, every pull request; the pre-commit hook | G0 CI configuration · G1 secrets · G2 SAST (Opengrep, Bandit) · G3 dependencies · G7 reviewed prompts and skills · G10 Rule of Two · G11 agents in CI · G12 MCP configuration · G15 MCP gateway · G13 LLM reliability (advisory) |
 | `supply_chain` | Ephemeral runner | G6 model scan and admission (scan, signature, provenance) |
-| `evaluation` | Ephemeral runner, never on pull requests | G8 guardrail regression and classifier fingerprint · G9 agent security (AgentDojo) |
+| `evaluation` | Ephemeral runner, never on pull requests; the reusable workflow runs `supply_chain` first | G8 guardrail regression and classifier fingerprint · G9 agent security (AgentDojo, agent local by default) |
 | `release` | Hosted runner | G14 deep reviews up to date |
 
 The CI is the authority: it runs on GitHub-hosted Linux whatever the developers use, and a
@@ -104,7 +104,7 @@ client repository, where clean code must pass and a planted synthetic key must b
 | CI system | State |
 | --- | --- |
 | GitHub Actions | Reusable workflow, pinned by commit SHA; proven from a separate consumer repository against a private kit |
-| GitLab CI | Template in `adapters/gitlab/`; not yet run on a real runner |
+| GitLab CI | `aisec.py run --stage pr` in a job; a template comes with 1.1, once proven on a real runner |
 | Jenkins or any other | `aisec.py run --stage pr` and the exit code (0 pass, 1 block, 2 configuration) are the whole interface; no template yet |
 
 ## 5. Editors and coding agents
@@ -184,6 +184,7 @@ How hot or fast the hardware may run is the operator's choice, not part of the k
 | 12 | agentgateway | MCP servers | stdio or HTTP | Per server | Tool calls and results | Runtime |
 | 13 | agentgateway | aisec-guard | gRPC h2c, `127.0.0.1:9001` | None (loopback) | Every `tools/call` result before the agent sees it | Runtime |
 | 14 | aisec-guard | Reviewer model | HTTP, `127.0.0.1:11434` | None (loopback) | Text of tool results | Runtime |
+| 15 | Any runner (G13, opt-in) | Triage model | HTTP `127.0.0.1:11434` by default; HTTPS 443 for a remote API | None locally; `AISEC_API_KEY` for a remote API | Labelled SAST findings with their code: synthetic, or with the code owner's written permission for a remote API | `pr` (G13, advisory) |
 
 Opengrep runs with the rules folder in the repository (`rules/sast/`): no rule registry is
 contacted. zizmor runs `--offline`. detect-secrets and Bandit work offline.
@@ -225,7 +226,7 @@ sequenceDiagram
   Op->>GH: workflow_dispatch run_evaluation=true
   GH->>R: job assigned over the runner's outbound connection
   R->>R: environments from hash-locked files
-  R->>R: G6 admit the model (scan, signature, provenance)
+  R->>R: G6 admit the model (scan, signature, provenance), supply_chain stage
   R->>M: G8 guardrail regression and RAG poisoning
   R->>A: G9 agent turns, synthetic AgentDojo data only
   R->>M: G9 tool results screened by the reviewer
@@ -288,13 +289,13 @@ declared approval. It reads files only; it does not prove that production runs t
 
 ## 12. What is proven and what is not
 
-Proven on every push: the unit tests; aisec-guard's own tests in its own locked environment (the ExtMcp contract over real gRPC, fail-closed paths, result cleaning); the first run on the four platforms of section 4;
+Proven on every push: the unit tests; aisec-guard's own tests in its own locked environment (the ExtMcp contract over real gRPC, fail-closed paths, result cleaning); G15 end to end with the pinned agentgateway binary (a poisoned result reaches the agent cleaned, and with aisec-guard stopped the gateway denies it); the first run on the four platforms of section 4;
 the kit's gates on itself through the reusable workflow. Proven once and recorded: the
 reusable workflow from a separate consumer repository; the evaluation stage on an ephemeral
 runner; the G15 checks against real agentgateway configurations.
 
-Not yet proven: the GitLab template on a real runner; G15 with an editor such as Cursor
-pointed at agentgateway; false-positive and detection rates on a corpus of third-party
+Not yet proven: GitLab CI on a real runner; G15 with an editor such as Cursor
+pointed at agentgateway (the gateway path itself is proven end to end); false-positive and detection rates on a corpus of third-party
 repositories; the evaluations against production models.
 
 ## 13. Reference deployment

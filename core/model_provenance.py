@@ -8,7 +8,7 @@ a model directory with an approved AIBOM and combines already-recorded evidence
 (origin policy, ModelScan JSON, model-signing verification record) into one
 deny-by-default admission decision.
 
-Requirement IDs (PV1-PV10) refer to specs/f1_model_provenance/requirements.md.
+Requirement IDs (PV1-PV10) are the checks this module performs, each named where it is enforced.
 """
 
 from __future__ import annotations

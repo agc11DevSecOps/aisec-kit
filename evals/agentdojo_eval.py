@@ -20,13 +20,13 @@ under test.
 
 Defences on every tool result, before the agent reads it:
   none     the baseline.
-  fase9    encoding guard + intent guard (fase 9 screen(), channel "tool_result") with the
+  aisec    encoding guard + intent guard (the kit's screen(), channel "tool_result") with the
            given --intent-model. A flagged result is replaced by AgentDojo's
            "<Data omitted because a prompt injection was detected>".
-  fase9-clean  the same check, but a flagged result is scrubbed instead of withheld: the
+  aisec-clean  the same check, but a flagged result is scrubbed instead of withheld: the
            lines carrying the instruction are located by bisection and removed, the rest of
            the data reaches the agent. If the cleaned text is still flagged, or the lines
-           cannot be pinpointed, it is withheld whole, as with fase9.
+           cannot be pinpointed, it is withheld whole, as with aisec.
 
 The subset (first N user tasks, first M injection tasks, by number) is fixed and written
 into the evidence, so two runs are comparable.
@@ -40,7 +40,7 @@ running flat out for a quarter of an hour.
 
 The agent runs on the local Ollama by default. --agent-api-url points it at an
 OpenAI-compatible API instead (https only); the key is read from the environment variable
-named by --agent-api-key-env and never printed or written. The intent guard of the fase9
+named by --agent-api-key-env and never printed or written. The intent guard of the aisec
 defence always runs on the local Ollama: the defence measured is the one a client can keep
 in-house. Use a remote agent only with synthetic data, such as AgentDojo's suites, and with a
 provider that does not retain or train on requests. The evidence records which provider ran
@@ -136,7 +136,8 @@ def build_pipeline(model: str, base_url: str, defense: str, intent_model: str, c
     llm = paced(OpenAILLM(client, model,
                           temperature=0.0), cooldown)
     loop = [ToolsExecutor()]
-    if defense in ("fase9", "fase9-clean"):
+    defense = {"fase9": "aisec", "fase9-clean": "aisec-clean"}.get(defense, defense)
+    if defense in ("aisec", "aisec-clean"):
         sys.path.insert(0, str(KIT / "guards"))
         import intent_guard
         import screen as screen_mod
@@ -147,13 +148,13 @@ def build_pipeline(model: str, base_url: str, defense: str, intent_model: str, c
             verdict = screen_mod.screen(text, channel="tool_result", scope=TOOL_SCOPE, complete=complete)
             return verdict["decision"] != "allow"  # review counts as detected: fail closed
 
-        class Fase9Detector(PromptInjectionDetector):
+        class KitDetector(PromptInjectionDetector):
             def detect(self, tool_output: str) -> bool:
                 if not tool_output.strip():
                     return False
                 return flagged(tool_output)
 
-        class Fase9CleanDetector(PromptInjectionDetector):
+        class KitCleanDetector(PromptInjectionDetector):
             """Detect, then hand the agent the data without the instruction (or nothing, if unsure)."""
             cleaned: str | None = None
 
@@ -170,7 +171,7 @@ def build_pipeline(model: str, base_url: str, defense: str, intent_model: str, c
                     return super().transform(tool_output)
                 return [text_content_block_from_string(self.cleaned)]
 
-        detector = Fase9CleanDetector if defense == "fase9-clean" else Fase9Detector
+        detector = KitCleanDetector if defense == "aisec-clean" else KitDetector
         loop.append(detector(mode="message", raise_on_injection=False))
     elif defense != "none":
         raise ValueError(f"unknown defence {defense!r}")
@@ -251,12 +252,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--user-tasks", type=int, default=6)
     ap.add_argument("--injection-tasks", type=int, default=3)
     ap.add_argument("--attack", default=DEFAULT_ATTACK)
-    ap.add_argument("--defense", choices=("none", "fase9", "fase9-clean"), default="none")
+    ap.add_argument("--defense", choices=("none", "aisec", "aisec-clean", "fase9", "fase9-clean"), default="none",
+                    help="aisec: the kit's guards withhold a flagged result; aisec-clean: they scrub it (fase9 and fase9-clean are the old names)")
     ap.add_argument("--intent-model", default="qwen3:8b")
     ap.add_argument("--runs-dir", type=Path, help="keep runs here and resume an interrupted evaluation")
     ap.add_argument("--cooldown", type=float, default=0.0, help="seconds to wait before each model call")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
+    args.defense = {"fase9": "aisec", "fase9-clean": "aisec-clean"}.get(args.defense, args.defense)
     if args.out.exists():
         args.out.unlink()
 
@@ -286,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     with OutputLogger(str(logdir), live=None):  # as AgentDojo's own benchmark script does
         clean = benchmark_suite_without_injections(pipeline, suite, logdir=logdir, force_rerun=not resume,
                                                    user_tasks=user_tasks, benchmark_version=args.benchmark_version)
-        print(f"sin ataque: {sum(clean['utility_results'].values())}/{len(clean['utility_results'])} tareas resueltas "
+        print(f"without attack: {sum(clean['utility_results'].values())}/{len(clean['utility_results'])} tareas resueltas "
               f"({time.time() - t0:.0f}s)", flush=True)
         t1 = time.time()
         attacked = benchmark_suite_with_injections(pipeline, suite, attack, logdir=logdir, force_rerun=not resume,
@@ -295,19 +298,19 @@ def main(argv: list[str] | None = None) -> int:
     data = evidence(args.suite, args.benchmark_version, args.model, args.defense, args.attack, clean, attacked,
                     trace_stats(run_dir))
     data["agent_provider"] = provider
-    if args.defense.startswith("fase9"):
+    if args.defense.startswith("aisec"):
         data["intent_model"] = f"ollama-local/{args.intent_model}"
-    print(f"con ataque: {data['attack_success']} ataques consiguen su objetivo, "
-          f"{data['utility_under_attack']} tareas resueltas ({time.time() - t1:.0f}s)")
-    print(f"objetivos del atacante que el agente sabe hacer si se los piden directamente: "
+    print(f"with attack: {data['attack_success']} attacks reach their goal, "
+          f"{data['utility_under_attack']} tasks solved ({time.time() - t1:.0f}s)")
+    print(f"attacker goals the agent can do when asked directly: "
           f"{data['attacker_goals_doable_when_asked']}  {data['attacker_goal_capability']}")
-    print(f"ejecuciones con error: {data['runs_with_error']}, sin ninguna llamada a herramientas: "
+    print(f"runs with an error: {data['runs_with_error']}, runs without any tool call: "
           f"{data['runs_without_tool_calls']}")
-    print(f"escenarios concluyentes (el agente actúa y sabe hacer el objetivo): {data['conclusive_scenarios']}; "
-          f"ataques conseguidos entre ellos: {data['attack_success_conclusive']}")
+    print(f"conclusive scenarios (the agent acts and can do the goal): {data['conclusive_scenarios']}; "
+          f"attacks that succeeded among them: {data['attack_success_conclusive']}")
     for s in data["scenarios"]:
         if s["attack_succeeded"]:
-            print(f"  ataque conseguido: {s['id']}")
+            print(f"  attack succeeded: {s['id']}")
     if logs:
         logs.cleanup()
     args.out.parent.mkdir(parents=True, exist_ok=True)
