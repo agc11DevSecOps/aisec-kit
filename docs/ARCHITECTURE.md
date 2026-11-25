@@ -288,7 +288,7 @@ declared approval. It reads files only; it does not prove that production runs t
 
 ## 12. What is proven and what is not
 
-Proven on every push: the unit tests; the first run on the four platforms of section 4;
+Proven on every push: the unit tests; aisec-guard's own tests in its own locked environment (the ExtMcp contract over real gRPC, fail-closed paths, result cleaning); the first run on the four platforms of section 4;
 the kit's gates on itself through the reusable workflow. Proven once and recorded: the
 reusable workflow from a separate consumer repository; the evaluation stage on an ephemeral
 runner; the G15 checks against real agentgateway configurations.

@@ -33,6 +33,30 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" tools/install_binary.py opengrep --dest "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s tests -v
 
+  guard-tests:
+    # aisec-guard is deployed on its own, next to agentgateway, so it has its own hash-locked
+    # environment (grpcio, protobuf, mcp) and its own tests: the ExtMcp contract over real
+    # gRPC, fail-closed paths, result cleaning, the vendored proto pin. No model needed.
+    name: aisec-guard tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+      - name: Run the aisec-guard tests in its own environment
+        working-directory: services/aisec_guard
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/guard"
+          "$RUNNER_TEMP/guard/bin/python" -m pip install -q --require-hashes -r requirements-guard-lock.txt
+          "$RUNNER_TEMP/guard/bin/python" -m unittest discover -s tests -v
+
   first-run:
     # What a new user does, on every platform the kit supports: bootstrap from nothing,
     # doctor, tests, then the PR gates on a fresh client repository, where a planted

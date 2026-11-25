@@ -1,6 +1,6 @@
 {
   "source_repository": "git@github.com:agc11DevSecOps/ai_Devsecops.git",
-  "revision": "3b19ccf28af52c0dee59a6b3fdcc8e6ba8b40571",
+  "revision": "749eb6afe7a236888d37d762743f6e06273f5aee",
   "kit_path": "fase9-secure-ai-pipeline",
   "files": {
     ".aisec/agents.manifest.json": {
@@ -24,7 +24,7 @@
       "from": "fase9-secure-ai-pipeline/adapters/github/ai-secure-pipeline.yml"
     },
     ".github/workflows/ci.yml": {
-      "sha256": "23b26aa0d6b6bea3b67cc879b37ef9c79a8980ee32fa362bb32dfb47e084e746",
+      "sha256": "c7a3d68f2831760cb64f33d1ba633e162f5368aa3ddc2324fdbfa69ed914577c",
       "from": "fase9-secure-ai-pipeline/packaging/github/workflows/ci.yml"
     },
     ".gitignore": {
@@ -96,7 +96,7 @@
       "from": "fase9-secure-ai-pipeline/core/model_provenance.py"
     },
     "docs/ARCHITECTURE.md": {
-      "sha256": "ec083af9780288656f8070e9b357d7505bc826845c1df45e23e66da3e4bbd005",
+      "sha256": "cc8ceead231178379aa93b9aad647feb26269b839ba47aee23d8034b9fdc504d",
       "from": "fase9-secure-ai-pipeline/docs/ARCHITECTURE.md"
     },
     "docs/QUICKSTART.md": {
@@ -1788,7 +1788,7 @@
       "from": "fase9-secure-ai-pipeline/tests/test_osv_lockfiles.py"
     },
     "tests/test_packaging.py": {
-      "sha256": "766edc008cd3060ef879095c1c58fdcd5a4797a0010517f150845cc95c0a4bbd",
+      "sha256": "ada928807ac114658e985b709bec6bbb27d0365305f12b4df8c436a038c7df97",
       "from": "fase9-secure-ai-pipeline/tests/test_packaging.py"
     },
     "tests/test_reusable_workflow.py": {

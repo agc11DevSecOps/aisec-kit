@@ -67,6 +67,21 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(gates["with"]["kit_path"], ".")
         self.assertIn("unittest discover -s tests", ci["jobs"]["tests"]["steps"][-1]["run"])
 
+    def test_every_test_suite_of_the_kit_runs_in_ci(self) -> None:
+        # Each folder that holds tests has a CI job that runs it; a suite nobody runs is a
+        # claim nobody checks (aisec-guard's tests ran by hand only until PR #32).
+        ci = yaml.safe_load(packaged("packaging/github/workflows/ci.yml").read_text(encoding="utf-8"))
+        runs = {}
+        for job in ci["jobs"].values():
+            for step in job.get("steps", []):
+                if "unittest discover" in step.get("run", ""):
+                    runs[step.get("working-directory", ".")] = step["run"]
+        suites = sorted({p.parent.parent.relative_to(KIT).as_posix() for p in KIT.rglob("tests/test_*.py")
+                         if "node_modules" not in p.parts})
+        self.assertEqual(sorted(runs), suites)
+        guard = runs["services/aisec_guard"]
+        self.assertIn("--require-hashes -r requirements-guard-lock.txt", guard)
+
     def test_first_run_is_proven_on_every_supported_platform(self) -> None:
         ci = yaml.safe_load(packaged("packaging/github/workflows/ci.yml").read_text(encoding="utf-8"))
         job = ci["jobs"]["first-run"]
