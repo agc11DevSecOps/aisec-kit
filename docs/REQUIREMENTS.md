@@ -1,0 +1,76 @@
+# What a client needs
+
+The kit decides which controls apply; the client decides how to meet them, and where a piece is
+missing the kit supplies one. Controls come from the profiles a repository declares in
+`.aisec/profiles.json`: declaring a profile means its gates run, and their evidence is mandatory.
+Nothing is ever downgraded silently: a control can only be switched off as an accepted risk
+(below).
+
+Before the first CI run, ask the kit what is missing for the profiles you declare:
+
+```bash
+python aisec.py doctor --root . --stage pr --profiles mcp-agent
+python aisec.py doctor --root . --stage evaluation --profiles mcp-agent
+```
+
+## Every repository
+
+| Gate | Needs | Supplied by |
+| --- | --- | --- |
+| G0 CI configuration, G1 secrets, G2 SAST, G3 dependencies, G11 agents in CI, G12 MCP configuration | Nothing beyond the code | The kit: every tool is installed from its lock or pinned binary (`tools/bootstrap.py`, the reusable workflow) |
+| G3 pip-audit (advisory) | A requirements file in `.aisec/vars.json` (`"requirements"`) | The client |
+
+## `llm-app`: an application that calls a model
+
+| Gate | Needs | Supplied by |
+| --- | --- | --- |
+| G7 reviewed artifacts | `.aisec/reviewed_artifacts.json` listing system prompts, skills and policies, re-pinned after review | The client (template in `examples/dot-aisec/`) |
+| G10 Rule of Two | `.aisec/agents.manifest.json` | The client (template) |
+| G8 guardrail regression | An endpoint to test: `eval_target` (the app's chat endpoint, or `ollama:<model>`) | The client |
+| G8 classifier fingerprint | An injection classifier to measure. **Your own** (`classifier_target`, run with `app_python`), or **the kit's detector** by default | The kit by default; the client records the reviewed fingerprint once (`classifier_fingerprint.py --update`) |
+| G8 and G9 | A self-hosted runner labelled `ai-eval` with Python 3.12 and, for local models, Ollama | The client; `tools/eval_runner.sh` registers it for one job at a time |
+
+## `mcp-agent`: agents that use MCP tools
+
+Everything of `llm-app`, and:
+
+| Gate | Needs | Supplied by |
+| --- | --- | --- |
+| G15 MCP gateway | agentgateway in front of every MCP server, with aisec-guard screening `tools/call` results, failClosed; declared in `.aisec/mcp-gateway.json` | The kit: aisec-guard, its demo configuration and the pinned agentgateway binary. The client deploys them in the agents' path |
+| aisec-guard's intent guard | A local model on the gateway's host (Ollama), or a remote one declared and approved | The client |
+| G9 agent security | `agent_model` in `.aisec/vars.json` (local by default; a remote API needs `agent_api_url` and the `model_api_key` secret, synthetic data only) | The kit: AgentDojo in a locked environment, built by the evaluation job |
+
+## `coding-agent`: coding agents that act on the repository
+
+| Gate | Needs | Supplied by |
+| --- | --- | --- |
+| G7, G10 | As for `llm-app` | The client |
+| G9 agent security | As for `mcp-agent` | The kit and the client |
+| G13 LLM reliability (advisory) | `triage_provider` and `triage_model`, local by default (`ollama`), and labelled findings in `.aisec/triage-findings.jsonl` | The client |
+
+## `own-models`: models the client trains, fine-tunes or downloads and serves
+
+| Gate | Needs | Supplied by |
+| --- | --- | --- |
+| G6 model scan and admission | `model_dir`, an AIBOM and an admission policy in `.aisec/`, and the model's signature and public key | The kit: ModelScan and model-signing in a locked environment; the client signs its models |
+
+## Release
+
+| Gate | Needs | Supplied by |
+| --- | --- | --- |
+| G14 deep reviews | `.aisec/deep-reviews.json` naming the reviews (AI threat model, AI pentest), their inputs and maximum age | The client; the reviews themselves are people's work |
+
+## Switching a control off
+
+When a control does not fit, the repository's `.aisec/policy.json` can list it under
+`disabled_gates`, as an accepted risk:
+
+```json
+{"single_maintainer": false,
+ "disabled_gates": [{"id": "G8-guardrail-regression", "reason": "no chat endpoint yet; tracked in #42",
+                     "owner": "alice", "approved_by": "bob", "expires": "2027-02-01"}]}
+```
+
+Every field is required, and the owner cannot approve their own (unless `single_maintainer` is
+true). Every report shows the gate as **RISK ACCEPTED** with its reason, owner, approver and expiry.
+After the expiry date the gate blocks again until it is restored or the acceptance is renewed.

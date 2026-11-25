@@ -379,17 +379,44 @@ class PolicyDriftTests(unittest.TestCase):
         self.assertEqual([r.gate_id for r in ge.gates_missing_from(self.local(), self.KIT, "evaluation", set())],
                          ["G8"])
 
-    def test_disabled_with_reason_is_respected(self) -> None:
-        policy = self.local(disabled_gates=[{"id": "G15", "reason": "no MCP agents in this repository"}])
-        self.assertEqual(ge.gates_missing_from(policy, self.KIT, "pr", {"mcp-agent"}), [])
+    TODAY = dt.date(2026, 11, 25)
+    ACCEPTED = {"id": "G15", "reason": "no MCP agents in this repository", "owner": "alice",
+                "approved_by": "bob", "expires": "2027-02-01"}
 
-    def test_disabled_needs_a_reason_and_cannot_clash(self) -> None:
+    def write(self, policy: dict) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "policy.json"
-            for disabled in ([{"id": "G15"}], [{"id": "G15", "reason": " "}], [{"id": "G1", "reason": "x"}]):
-                path.write_text(json.dumps(self.local(disabled_gates=disabled)), encoding="utf-8")
-                with self.assertRaises(ge.PolicyError):
-                    ge.load_policy(path)
+            path.write_text(json.dumps(policy), encoding="utf-8")
+            return ge.load_policy(path)
+
+    def test_a_disabled_gate_is_an_accepted_risk_on_every_report(self) -> None:
+        policy = self.write(self.local(disabled_gates=[self.ACCEPTED]))
+        self.assertEqual(ge.gates_missing_from(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY), [])
+        rows = ge.accepted_risks(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY)
+        self.assertEqual([(r.gate_id, r.status, r.blocks) for r in rows], [("G15", "risk_accepted", False)])
+        self.assertIn("owner alice, approved by bob", rows[0].detail)
+        markdown = ge.render_markdown(rows, "test")
+        self.assertIn("| G15 | pr | enforce | RISK ACCEPTED |", markdown)
+        self.assertIn("**Accepted risks:** G15", markdown)
+        self.assertEqual(ge.accepted_risks(policy, self.KIT, "pr", {"llm-app"}, self.TODAY), [])  # not this profile
+
+    def test_an_expired_acceptance_blocks_again(self) -> None:
+        policy = self.write(self.local(disabled_gates=[dict(self.ACCEPTED, expires="2026-11-01")]))
+        self.assertEqual(ge.accepted_risks(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY), [])
+        missing = ge.gates_missing_from(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY)
+        self.assertEqual([(r.gate_id, r.blocks) for r in missing], [("G15", True)])
+        self.assertIn("expired on 2026-11-01", missing[0].detail)
+
+    def test_disabling_needs_owner_approver_reason_and_expiry(self) -> None:
+        for broken in ({"id": "G15"}, dict(self.ACCEPTED, reason=" "), {k: v for k, v in self.ACCEPTED.items() if k != "owner"},
+                       {k: v for k, v in self.ACCEPTED.items() if k != "expires"}, dict(self.ACCEPTED, expires="soon"),
+                       dict(self.ACCEPTED, approved_by="alice"), dict(self.ACCEPTED, id="G1")):
+            with self.assertRaises(ge.PolicyError, msg=str(broken)):
+                self.write(self.local(disabled_gates=[broken]))
+
+    def test_one_person_repositories_may_approve_their_own(self) -> None:
+        policy = self.write(self.local(single_maintainer=True, disabled_gates=[dict(self.ACCEPTED, approved_by="alice")]))
+        self.assertEqual(len(ge.accepted_risks(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY)), 1)
 
 
 class SastRuleIdTests(unittest.TestCase):

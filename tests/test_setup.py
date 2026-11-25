@@ -306,6 +306,15 @@ class StepTimeoutTest(unittest.TestCase):
         self.assertEqual(record["status"], "tool_error")
         self.assertEqual(counter.read_text(), "x")
 
+    def test_a_step_gets_the_environment_its_config_declares(self) -> None:
+        step = self.step("""
+            import os, pathlib
+            pathlib.Path("out.json").write_text(os.environ["AISEC_INTENT_MODEL"])
+        """, env={"AISEC_INTENT_MODEL": "{intent_model}"})
+        record = aisec.run_step(step, self.dir, {"intent_model": "qwen3:8b"})
+        self.assertEqual(record["status"], "ran", record)
+        self.assertEqual((self.dir / "out.json").read_text(), "qwen3:8b")
+
     def test_network_steps_have_short_limits(self) -> None:
         steps = {s["id"]: s for s in aisec.load_config(aisec.DEFAULT_CONFIG)["steps"]}
         for step_id in ("deps-pip-audit", "deps-osv"):

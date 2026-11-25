@@ -13,6 +13,7 @@ without it, unless AISEC_E2E=1, as in CI, where a missing binary is a failure.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import secrets
 import shutil
@@ -27,6 +28,11 @@ HERE = Path(__file__).resolve().parents[1]
 GUARDS = HERE.parents[1] / "guards"
 GATEWAY = shutil.which("agentgateway")
 REQUIRED = os.environ.get("AISEC_E2E") == "1"
+# The MCP SDK logs "Error parsing SSE message" with a traceback when the gateway closes a session's
+# stream while the client is already leaving, after every answer has arrived. It is not a failure
+# (a failed call raises or comes back as an error result, which the test checks), but a clean
+# run must not print "Error" in a security product's CI log.
+logging.getLogger("mcp.client.streamable_http").setLevel(logging.CRITICAL)
 
 
 def wait_for_port(port: int, seconds: float = 30) -> None:

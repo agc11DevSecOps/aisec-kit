@@ -69,6 +69,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `guards/screen.py` | Layered screening and line-level scrubbing: deterministic checks first, the model last | aisec-guard, G9's `aisec` defences | `test_guards.py` |
 | `guards/encoding_guard.py` | Decodes hidden or encoded text and rescans it, without a model | `screen.py` | `test_guards.py` |
 | `guards/intent_guard.py` | Asks a local model whether content tries to steer the assistant outside its job | `screen.py` | `test_guards.py` |
+| `guards/fingerprint_target.py` | The kit's detector (what aisec-guard runs) as a 0/1 score, so G8's fingerprint can measure it when a client has no classifier of its own | G8 (default `classifier_target`) | `test_classifier_fingerprint.py` |
 | `guards/measure_guards.py` | Measures a guard on a labelled set: confusion matrix, no smoke | Maintainers | `test_guards.py` |
 | `guards/corpus/**` | Labelled sets (encoded and plain-language injections, English and Spanish) | `measure_guards.py`, the recorded baselines | `test_guards.py` |
 
@@ -136,6 +137,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | --- | --- | --- | --- |
 | `docs/QUICKSTART.md` | From nothing to the gates on a laptop and in CI, with troubleshooting | New users | Review; its commands run in the first-run CI job |
 | `docs/ARCHITECTURE.md` | What runs where, network flows, trust boundaries, failure behaviour | Architects, auditors | `test_architecture_doc.py` |
+| `docs/REQUIREMENTS.md` | What a client needs for each profile, what the kit supplies, and how a control is switched off as an accepted risk | New users, buyers | `test_packaging.py` (README links it) |
 | `docs/INVENTORY.md` | This file: every file of the kit with its job | Auditors, contributors | `test_inventory.py` |
 | `examples/dot-aisec/**` | Templates for a client's `.aisec/` folder: agents, deep reviews, exceptions, gateway, MCP allowlist, model admission, reviewed artifacts | Clients | `test_inventory.py` |
 | `tests/test_*.py` | The kit's unit and contract tests; each module's first line says what it covers | CI, the hook | — |

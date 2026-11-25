@@ -45,7 +45,7 @@ for example `zizmor` without `.github/workflows`). `missing` lines print their f
 cp -r <kit>/examples/dot-aisec /path/to/your/repo/.aisec
 ```
 
-Then, in `.aisec/`:
+What each profile asks of you, and what the kit supplies, is in docs/REQUIREMENTS.md. Then, in `.aisec/`:
 
 - `profiles.json`: which profiles apply (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`).
   Profile gates only run when declared, and then their evidence is mandatory.
@@ -54,8 +54,9 @@ Then, in `.aisec/`:
 - `mcp-gateway.json`, `mcp.allowlist.json`: only with the `mcp-agent` profile.
 
 Keep the kit's policy unless you need exclusions. A `.aisec/policy.json` of your own
-must still contain every enforcing gate of the kit, or list it in `disabled_gates` with
-a reason; otherwise the run reports it as `NOT IN POLICY` and blocks.
+must still contain every enforcing gate of the kit, or list it in `disabled_gates` as an
+accepted risk (reason, owner, approver, expiry; docs/REQUIREMENTS.md); otherwise the run
+reports it as `NOT IN POLICY` and blocks.
 
 ## 4. First run
 

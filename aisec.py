@@ -234,6 +234,7 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     if shutil.which(argv[0]) is None:
         return {**record, "status": "tool_missing", "detail": f"{argv[0]} is not installed"}
     env = scrubbed_env(bool(step.get("needs_api_key")))
+    env.update({key: substitute(value, variables) for key, value in step.get("env", {}).items()})
     started = time.time()
     timeout = int(step.get("timeout_seconds", 900))
     attempts = 1 + int(step.get("retries", 0))
@@ -371,7 +372,9 @@ def main(argv: list[str] | None = None) -> int:
         # The repository's own copy (.aisec/policy.json) must not silently drop gates added to the kit
         # later. An explicit --policy is the operator's choice and is taken as given.
         results += gate_engine.gates_missing_from(policy, gate_engine.load_policy(DEFAULT_POLICY),
-                                                  args.stage, profiles)
+                                                  args.stage, profiles, today)
+    # Every gate a policy switches off is shown as an accepted risk, whichever policy is in use.
+    results += gate_engine.accepted_risks(policy, gate_engine.load_policy(DEFAULT_POLICY), args.stage, profiles, today)
     report = {
         "kit": "aisec-pipeline",
         "stage": args.stage,

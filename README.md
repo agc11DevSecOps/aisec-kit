@@ -7,6 +7,7 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 - **Start here:** docs/QUICKSTART.md, from nothing to the gates on a laptop and in GitHub Actions, with troubleshooting.
 - **Use it in CI:** one `uses:` line in your workflow, pinned by commit SHA (QUICKSTART, section 5).
 - **Architecture:** docs/ARCHITECTURE.md.
+- **What you need, profile by profile, and what the kit supplies:** docs/REQUIREMENTS.md.
 - **Every file and what it is for:** docs/INVENTORY.md.
 - **License:** Apache-2.0 (LICENSE); third-party material and its licenses in NOTICE.
 - **Security reports:** privately through GitHub, see SECURITY.md.

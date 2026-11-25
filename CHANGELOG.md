@@ -26,4 +26,10 @@ single policy with file evidence, fail-closed, local by default:
 - **G13 local by default:** Ollama or any OpenAI-compatible endpoint; remote APIs read the kit's
   `AISEC_API_KEY`. Its output is in English.
 - **The doctor checks the tool environment against its lock** (producers/env_drift.py).
+- **A disabled gate is an accepted risk:** `disabled_gates` entries need a reason, an owner, a
+  different approver and an expiry; every report shows them as RISK ACCEPTED, and they block
+  again once expired.
+- **G8's fingerprint measures the kit's own detector** when a client has no classifier, so a
+  client of the `llm-app` or `mcp-agent` profile is never blocked by evidence it cannot produce.
+- **docs/REQUIREMENTS.md:** what each profile needs and what the kit supplies.
 - **docs/INVENTORY.md:** every file, what it is for, what uses it and what tests it, kept true by a test.

@@ -64,7 +64,7 @@ class PackagingTests(unittest.TestCase):
         text = (KIT / "README.md").read_text(encoding="utf-8")
         for doc in re.findall(r"docs/[A-Z]+\.md", text):
             self.assertTrue((KIT / doc).is_file(), doc)
-        self.assertTrue({"docs/QUICKSTART.md", "docs/ARCHITECTURE.md", "docs/INVENTORY.md"} <= set(re.findall(r"docs/[A-Z]+\.md", text)))
+        self.assertTrue({"docs/QUICKSTART.md", "docs/ARCHITECTURE.md", "docs/INVENTORY.md", "docs/REQUIREMENTS.md"} <= set(re.findall(r"docs/[A-Z]+\.md", text)))
 
     def test_contributing_requires_dco_and_ci_enforces_it(self) -> None:
         self.assertIn("git commit -s", packaged("packaging/CONTRIBUTING.md").read_text(encoding="utf-8"))

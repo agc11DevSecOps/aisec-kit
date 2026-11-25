@@ -74,5 +74,42 @@ class FingerprintTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
 
+    def test_a_recorded_classifier_wins_over_the_kit_default(self) -> None:
+        self.run_fp("--target", "app:fakeclf:check", "--update")
+        missing = str(self.root / "nowhere") + ":nomodule:nofunction"
+        self.assertEqual(self.run_fp("--default-target", missing, "--out", str(self.out)), 0)
+        self.assertEqual(self.issues(), [])  # the client's own classifier was measured, not the default
+
+    def test_without_a_classifier_of_its_own_the_kit_detector_is_measured(self) -> None:
+        self.assertEqual(self.run_fp("--default-target", "app:fakeclf:check", "--out", str(self.out)), 0)
+        self.assertEqual([i.rule for i in self.issues()], ["classifier-fingerprint:no-fingerprint"])
+        self.assertEqual(self.run_fp("--default-target", "app:fakeclf:check", "--update"), 0)
+        self.assertEqual(json.loads(self.fp.read_text())["target"], "app:fakeclf:check")
+
+
+class KitDetectorTargetTests(unittest.TestCase):
+    """guards/fingerprint_target.py: the detector aisec-guard runs, as a 0/1 score."""
+
+    def test_flagged_is_one_and_allowed_is_zero(self) -> None:
+        sys.path.insert(0, str(KIT / "guards"))
+        import fingerprint_target as ft
+        from unittest import mock
+        for decision, expected in (("allow", 0.0), ("block", 1.0), ("review", 1.0)):
+            with mock.patch.object(ft.screen, "screen", return_value={"decision": decision}) as screened, \
+                    mock.patch.object(ft.intent_guard, "ollama", return_value=lambda s, u: ""):
+                self.assertEqual(ft.score("some tool result"), expected)
+            self.assertEqual(screened.call_args.kwargs["channel"], "tool_result")
+
+    def test_the_kit_step_measures_the_kit_detector_unless_the_client_names_its_own(self) -> None:
+        sys.path.insert(0, str(KIT))
+        import aisec
+        config = aisec.load_config(aisec.DEFAULT_CONFIG)
+        step = next(s for s in config["steps"] if s["id"] == "classifier-fingerprint")
+        self.assertNotIn("applies_if_exists", step)  # a client of the profile always gets the check
+        self.assertEqual(step["argv"][step["argv"].index("--default-target") + 1], "{classifier_target}")
+        self.assertEqual(config["vars"]["classifier_target"], "{kit}/guards:fingerprint_target:score")
+        self.assertEqual(step["env"]["AISEC_INTENT_MODEL"], "{intent_model}")
+
+
 if __name__ == "__main__":
     unittest.main()

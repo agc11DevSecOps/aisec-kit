@@ -82,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=Path("."))
     ap.add_argument("--fingerprint", type=Path, required=True)
     ap.add_argument("--target", help="dir:module:function; defaults to the one recorded in the fingerprint")
+    ap.add_argument("--default-target", help="used only when neither --target nor a recorded fingerprint names one "
+                                             "(the kit passes its own detector, guards/fingerprint_target.py)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--update", action="store_true", help="record current scores as the reviewed baseline")
     ap.add_argument("--tolerance", type=float)
@@ -91,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out.unlink()
 
     recorded = json.loads(args.fingerprint.read_text(encoding="utf-8")) if args.fingerprint.is_file() else None
-    spec = args.target or (recorded or {}).get("target")
+    spec = args.target or (recorded or {}).get("target") or args.default_target
     if not spec:
         print("classifier_fingerprint: no --target and no recorded fingerprint", file=sys.stderr)
         return 2

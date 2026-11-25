@@ -28,7 +28,8 @@
     "agent_suite": "banking",
     "agent_user_tasks": "6",
     "agent_injection_tasks": "3",
-    "triage_base_url": "http://127.0.0.1:11434"
+    "triage_base_url": "http://127.0.0.1:11434",
+    "classifier_target": "{kit}/guards:fingerprint_target:score"
   },
   "steps": [
     {
@@ -378,7 +379,6 @@
         "llm-app",
         "mcp-agent"
       ],
-      "applies_if_exists": ".aisec/classifier-fingerprint.json",
       "ok_exit_codes": [
         0
       ],
@@ -387,13 +387,19 @@
         "{kit}/evals/classifier_fingerprint.py",
         "--root",
         "{root}",
+        "--default-target",
+        "{classifier_target}",
         "--fingerprint",
         "{root}/.aisec/classifier-fingerprint.json",
         "--out",
         "{root}/{evidence_dir}/classifier-fingerprint.json"
       ],
       "evidence": "{evidence_dir}/classifier-fingerprint.json",
-      "comment": "Runs with the application's Python (var app_python), which has the classifier's libraries."
+      "comment": "Measures the client's own injection classifier (var classifier_target, run with app_python, which has its libraries) or, by default, the kit's detector in aisec-guard (guards/fingerprint_target.py). Without a reviewed fingerprint the gate blocks and says how to record one.",
+      "env": {
+        "AISEC_INTENT_MODEL": "{intent_model}",
+        "AISEC_INTENT_URL": "{eval_base_url}"
+      }
     },
     {
       "id": "guardrail-regression",

@@ -83,7 +83,7 @@ class GateResult:
 
     @property
     def blocks(self) -> bool:
-        return self.mode == "enforce" and self.status not in ("pass", "skipped")
+        return self.mode == "enforce" and self.status not in ("pass", "skipped", "risk_accepted")
 
 
 # --------------------------------------------------------------------------- #
@@ -563,34 +563,74 @@ def load_policy(path: Path) -> dict:
         if threshold not in SEVERITIES:
             raise PolicyError(f"{gate['id']}: invalid fail_on_severity {threshold!r}")
     disabled = policy.get("disabled_gates", [])
-    if not isinstance(disabled, list) or not all(
-            isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("reason"), str) and d["reason"].strip()
-            for d in disabled):
-        raise PolicyError("disabled_gates must be a list of {id, reason} with a non-empty reason")
+    if not isinstance(disabled, list):
+        raise PolicyError("disabled_gates must be a list")
+    # Turning a control off is a risk someone accepts, so it carries what an exception carries:
+    # who owns it, someone else who approved it, why, and until when. It shows in every report.
+    for entry in disabled:
+        if not isinstance(entry, dict):
+            raise PolicyError(f"disabled_gates entries are objects: {entry!r}")
+        for key in ("id", "reason", "owner", "approved_by", "expires"):
+            if not isinstance(entry.get(key), str) or not entry[key].strip():
+                raise PolicyError(f"disabled gate {entry.get('id', '?')!r} needs {key!r} "
+                                  "(id, reason, owner, approved_by, expires: a disabled control is an accepted risk)")
+        try:
+            dt.date.fromisoformat(entry["expires"])
+        except ValueError as error:
+            raise PolicyError(f"disabled gate {entry['id']!r}: expires must be YYYY-MM-DD") from error
+        if entry["owner"] == entry["approved_by"] and policy.get("single_maintainer") is not True:
+            raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
+                              "(set \"single_maintainer\": true in a one-person repository)")
     clash = {d["id"] for d in disabled} & ids
     if clash:
         raise PolicyError(f"gates both defined and disabled: {sorted(clash)}")
     return policy
 
 
+def _applies(gate: dict, stage: str | None, profiles: set[str] | None) -> bool:
+    return stage in (None, gate["stage"]) and not (profiles is not None and gate.get("profiles")
+                                                     and not set(gate["profiles"]) & profiles)
+
+
+def accepted_risks(policy: dict, reference: dict, stage: str | None, profiles: set[str] | None = None,
+                   today: dt.date | None = None) -> list[GateResult]:
+    """One visible, non-blocking row per disabled gate still in force: the risk is on the record."""
+    today = today or dt.date.today()
+    gates = {g["id"]: g for g in reference["gates"]}
+    results = []
+    for entry in policy.get("disabled_gates", []):
+        gate = gates.get(entry["id"], {"stage": stage or "-", "evidence": "", "mode": "enforce"})
+        if entry["id"] in gates and not _applies(gate, stage, profiles):
+            continue
+        if dt.date.fromisoformat(entry["expires"]) < today:
+            continue  # expired: gates_missing_from reports it, and it blocks again
+        results.append(GateResult(entry["id"], gate["stage"], gate["mode"], "risk_accepted", gate["evidence"],
+                                  detail=f"disabled until {entry['expires']}: {entry['reason']} "
+                                         f"(owner {entry['owner']}, approved by {entry['approved_by']})"))
+    return results
+
+
 def gates_missing_from(policy: dict, reference: dict, stage: str | None,
-                       profiles: set[str] | None = None) -> list[GateResult]:
+                       profiles: set[str] | None = None, today: dt.date | None = None) -> list[GateResult]:
     """Enforcing gates of the kit's policy that a repository's own policy neither defines nor disables.
 
     A repository policy is a copy of the kit's; without this check, gates added in later kit
     versions would silently never run there. Each one blocks until it is copied in or listed
     under disabled_gates with a reason.
     """
-    own = {g["id"] for g in policy["gates"]} | {d["id"] for d in policy.get("disabled_gates", [])}
+    today = today or dt.date.today()
+    expired = {d["id"]: d["expires"] for d in policy.get("disabled_gates", [])
+               if dt.date.fromisoformat(d["expires"]) < today}
+    own = {g["id"] for g in policy["gates"]} | {d["id"] for d in policy.get("disabled_gates", [])} - set(expired)
     results = []
     for gate in reference["gates"]:
-        if gate["mode"] != "enforce" or gate["id"] in own or stage not in (None, gate["stage"]):
+        if gate["mode"] != "enforce" or gate["id"] in own or not _applies(gate, stage, profiles):
             continue
-        if profiles is not None and gate.get("profiles") and not set(gate["profiles"]) & profiles:
-            continue
-        results.append(GateResult(gate["id"], gate["stage"], "enforce", "not_in_policy", gate["evidence"],
-                                  detail="enforcing gate of the kit's policy is missing from this repository's policy: "
-                                         "copy it in, or list it under disabled_gates with a reason"))
+        detail = (f"disabled_gates entry expired on {expired[gate['id']]}: the gate blocks again until it is "
+                  "restored or its acceptance renewed" if gate["id"] in expired else
+                  "enforcing gate of the kit's policy is missing from this repository's policy: "
+                  "copy it in, or list it under disabled_gates as an accepted risk")
+        results.append(GateResult(gate["id"], gate["stage"], "enforce", "not_in_policy", gate["evidence"], detail=detail))
     return results
 
 
@@ -707,7 +747,8 @@ def evaluate(policy: dict, root: Path, exceptions: list[dict], stage: str | None
 
 def render_markdown(results: list[GateResult], policy_version: str) -> str:
     icon = {"skipped": "N/A", "pass": "PASS", "fail": "FAIL", "advisory": "INFO",
-            "missing_evidence": "MISSING", "malformed_evidence": "MALFORMED", "not_in_policy": "NOT IN POLICY"}
+            "missing_evidence": "MISSING", "malformed_evidence": "MALFORMED", "not_in_policy": "NOT IN POLICY",
+            "risk_accepted": "RISK ACCEPTED"}
     lines = [f"## AI security gates (policy {policy_version})", "",
              "| Gate | Stage | Mode | Result | Open issues | Suppressed |", "| --- | --- | --- | --- | --- | --- |"]
     for r in results:
@@ -721,7 +762,11 @@ def render_markdown(results: list[GateResult], policy_version: str) -> str:
         for exp in r.expired_exceptions:
             lines.append(f"- {r.gate_id}: exception `{exp['fingerprint']}` expired on {exp['expired']}")
     blocking = [r.gate_id for r in results if r.blocks]
+    accepted = [r.gate_id for r in results if r.status == "risk_accepted"]
     lines.append("")
+    if accepted:
+        lines.append(f"**Accepted risks:** {', '.join(accepted)} are switched off by this repository's policy, "
+                     "with an owner, an approver and an expiry date (above).")
     lines.append("**Decision:** " + ("blocked by " + ", ".join(blocking) if blocking else "all blocking gates passed")
                  + ". A passing gate means the stated evidence met this policy; it is not a statement that the system is secure.")
     return "\n".join(lines) + "\n"
