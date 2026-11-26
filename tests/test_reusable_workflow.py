@@ -68,6 +68,8 @@ class ReusableWorkflowTests(unittest.TestCase):
         self.assertIn("--stage supply_chain", runs)
         self.assertIn("--stage evaluation", runs)
         self.assertIn('--var "agent_python=$AGENT_VENV/bin/python"', runs)
+        behaviour = next(s for s in steps if s["name"].startswith("Behaviour evaluation"))
+        self.assertNotIn("if", behaviour)  # only after the supply chain passed
 
     def test_a_model_api_key_is_optional_and_reaches_the_evaluation_step_only(self) -> None:
         self.assertFalse(self.on["workflow_call"]["secrets"]["model_api_key"]["required"])

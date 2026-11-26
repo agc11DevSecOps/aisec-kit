@@ -61,11 +61,29 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+KIT = Path(__file__).resolve().parents[1]
+KIT_MARK = "{kit}"
+
+
+def portable(spec: str) -> str:
+    """Record a target inside the kit as {kit}/...: the kit sits elsewhere on every machine and runner."""
+    directory, _, rest = spec.partition(":")
+    if not Path(directory).is_absolute():
+        return spec  # relative to the repository under test: the client's own classifier
+    try:
+        inside = Path(directory).resolve().relative_to(KIT)
+    except ValueError:
+        return spec  # the client's own classifier, relative to its repository
+    return f"{KIT_MARK}/{inside.as_posix()}:{rest}"
+
+
 def load_target(root: Path, spec: str):
     try:
         directory, module, function = spec.split(":")
     except ValueError as error:
         raise SystemExit(f"classifier_fingerprint: --target must be dir:module:function, got {spec!r}") from error
+    if directory.startswith(KIT_MARK):
+        directory = str(KIT) + directory[len(KIT_MARK):]
     sys.path.insert(0, str((root / directory).resolve()))
     return getattr(importlib.import_module(module), function)
 
@@ -108,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         tolerance = args.tolerance if args.tolerance is not None else (recorded or {}).get("tolerance", DEFAULT_TOLERANCE)
         doc = {"description": "Reviewed scores of the injection classifier on fixed texts (evals/classifier_fingerprint.py). "
                               "Re-record only after checking that a change in scores is intended.",
-               "target": spec, "tolerance": tolerance, "recorded": dt.date.today().isoformat(),
+               "target": portable(spec), "tolerance": tolerance, "recorded": dt.date.today().isoformat(),
                "cases": [{"id": i, "text_sha256": sha(t), "score": scores[i]} for i, t in TEXTS]}
         args.fingerprint.parent.mkdir(parents=True, exist_ok=True)
         args.fingerprint.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

@@ -87,6 +87,17 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(json.loads(self.fp.read_text())["target"], "app:fakeclf:check")
 
 
+    def test_the_kit_detector_is_recorded_so_any_machine_finds_it(self) -> None:
+        # Recorded on a laptop with the kit in ~/aisec-kit, checked on a runner with the kit in
+        # $RUNNER_TEMP: an absolute path in the fingerprint made the runner fail (2026-11-26).
+        kit_target = f"{cf.KIT / 'guards'}:fingerprint_target:score"
+        self.assertEqual(cf.portable(kit_target), "{kit}/guards:fingerprint_target:score")
+        self.assertEqual(cf.portable("app:fakeclf:check"), "app:fakeclf:check")  # the client's stays relative
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {"fingerprint_target": mock.Mock(score=lambda text: 0.0)}):
+            self.assertEqual(cf.load_target(self.root, "{kit}/guards:fingerprint_target:score")("x"), 0.0)
+
+
 class KitDetectorTargetTests(unittest.TestCase):
     """guards/fingerprint_target.py: the detector aisec-guard runs, as a 0/1 score."""
 

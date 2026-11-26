@@ -278,6 +278,7 @@ declared approval. It reads files only; it does not prove that production runs t
 | --- | --- |
 | Wrong Python or a missing tool on a developer machine | `aisec.py doctor` names it with its fix; the hook refuses the commit before any gate runs |
 | A producer is missing, crashes or times out | Its gate is `MISSING` or `tool_error`: blocks |
+| An enforced gate already blocks in `supply_chain` or `evaluation` | The run stops there (fail fast): later steps are reported `not_run`, and the evaluation does not start if the supply chain blocked. The `pr` stage runs every step, so a developer sees every problem at once |
 | A step overruns its limit | The step and every process it started are killed (its own process group); the gate fails closed |
 | A network step is slow or unreachable (pip-audit, OSV) | 180 s limit and one retry, so a pull request waits at most six minutes; the report names the service |
 | Evidence is malformed (for example an unknown SARIF severity) | `MALFORMED`: blocks |

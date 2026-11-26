@@ -91,8 +91,15 @@ jobs:
 ```
 
 - Pin the kit by commit SHA, in both places. Branches and tags are refused.
-- A private kit needs `kit_token`: a fine-grained token with *Contents: read* on the kit
-  repository only, stored as a secret in the calling repository.
+- A private kit needs two things, or the calling repository's run never starts or cannot fetch the kit:
+  1. The kit repository allows its workflows to be used by your other repositories:
+     Settings → Actions → General → Access, or
+     `gh api -X PUT repos/<owner>/aisec-kit/actions/permissions/access -f access_level=user`
+     (`organization` for an organization). Without it the caller's run fails before any job starts,
+     and the pull request shows no checks at all.
+  2. `kit_token`: a fine-grained token with *Contents: read* on the kit repository, stored as a
+     secret in the calling repository. A token scoped to another repository gets a 403 when the
+     job checks the kit out.
 - The job installs the same lock file and binaries as `bootstrap.py`, on `ubuntu-24.04`
   with Python 3.12, so a green laptop run predicts a green CI run.
 - Make the check required (branch protection or a ruleset) so a red gate blocks the merge.
@@ -123,4 +130,6 @@ jobs:
 | `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |
 | `[timeout] deps-pip-audit` or `deps-osv`, "answered too slowly" | PyPI or api.osv.dev did not answer within 180 s, twice | Rerun the job; the pip-audit gate is advisory, the OSV gate blocks until it gets an answer |
 | `kit_ref must be a 40-character commit SHA` | A branch or tag was given | Use the commit SHA |
-| Checkout of the kit fails in CI | Private kit without `kit_token` | Add the secret as in section 5 |
+| Checkout of the kit fails in CI with a 403 | Private kit without `kit_token`, or a token without access to the kit repository | Add the secret, or the kit repository to the token's access, as in section 5 |
+| The pull request shows no checks at all | The private kit repository does not allow its workflows to be used | Actions → General → Access on the kit repository (section 5) |
+| `cannot run …: No module named 'fingerprint_target'` | A fingerprint recorded with an older kit stored the kit's absolute path | Record it again with this kit (`classifier_fingerprint.py --update`); kit targets are now stored as `{kit}/…` |

@@ -202,6 +202,16 @@ def tool_version(argv: list[str] | None, env: dict[str, str]) -> str | None:
     return (named[0] if named else lines[-1])[:120] if lines else None
 
 
+def blocking_gates_of(step: dict, policy: dict, root: Path, exceptions: list, stage: str, today, profiles,
+                      variables: dict[str, str]) -> list[str]:
+    """The enforced gates fed by this step's evidence that already block."""
+    evidence = substitute(step.get("evidence", ""), variables)
+    if not evidence:
+        return []
+    return [r.gate_id for r in gate_engine.evaluate(policy, root, exceptions, stage, today, profiles)
+            if r.evidence == evidence and r.blocks]
+
+
 def run_bounded(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess:
     """Run a step in its own process group, and kill the whole group if it overruns.
 
@@ -295,6 +305,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--var", action="append", default=[], metavar="KEY=VALUE", help="override a config variable")
     parser.add_argument("--summary", type=Path, help="append the Markdown summary here")
     parser.add_argument("--today", help="override today's date for reproducible runs")
+    parser.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None,
+                        help="stop at the first step whose enforced gate already blocks (default: on for the stages "
+                             "in the config's fail_fast_stages, supply_chain and evaluation; off for pr, which reports "
+                             "everything at once)")
     args = parser.parse_args(argv)
     if args.stage is None:
         if args.command != "doctor":
@@ -360,12 +374,23 @@ def main(argv: list[str] | None = None) -> int:
     evidence_dir = root / variables["evidence_dir"]
     evidence_dir.mkdir(parents=True, exist_ok=True)
     records = []
+    stopped = None
+    fail_fast = args.fail_fast if args.fail_fast is not None else args.stage in config.get("fail_fast_stages", [])
     if args.command == "run":
         for step in steps:
+            if stopped:
+                records.append({"id": step["id"], "stage": step["stage"], "status": "not_run",
+                                "detail": f"stopped early: {stopped}"})
+                print(f"[{'not_run':<12}] {step['id']} - stopped early: {stopped}", file=sys.stderr)
+                continue
             record = run_step(step, root, variables)
             records.append(record)
             print(f"[{record['status']:<12}] {record['id']}"
                   + (f" - {record['detail']}" if record.get("detail") else ""), file=sys.stderr)
+            if fail_fast and not step["_skip"]:
+                blocking = blocking_gates_of(step, policy, root, exceptions, args.stage, today, profiles, variables)
+                if blocking:
+                    stopped = f"{', '.join(blocking)} already blocks after {step['id']}"
 
     results = gate_engine.evaluate(policy, root, exceptions, args.stage, today, profiles)
     if args.policy is None and policy_path.resolve() != DEFAULT_POLICY.resolve():
@@ -389,6 +414,10 @@ def main(argv: list[str] | None = None) -> int:
     }
     (evidence_dir / f"report-{args.stage}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     summary = gate_engine.render_markdown(results, str(policy.get("policy_version")))
+    if stopped:
+        not_run = [r["id"] for r in records if r["status"] == "not_run"]
+        summary += (f"\n**Stopped early (fail fast):** {stopped}; not run: {', '.join(not_run)}. "
+                    "The stage is blocked either way; fix this first, then run it again.\n")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as handle:
             handle.write(summary)

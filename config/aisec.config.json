@@ -1,6 +1,10 @@
 {
-  "description": "Default evidence producers. Open-source tools only; each step writes one evidence file. Copy to <repo>/.aisec/aisec.config.json to customise. Steps whose `requires_vars` are empty or whose `applies_if_exists` path is absent are skipped.",
   "evidence_dir": "reports/aisec",
+  "fail_fast_stages": [
+    "supply_chain",
+    "evaluation"
+  ],
+  "description": "Default evidence producers. Open-source tools only; each step writes one evidence file. Copy to <repo>/.aisec/aisec.config.json to customise. Steps whose `requires_vars` are empty or whose `applies_if_exists` path is absent are skipped.",
   "profiles": [],
   "vars": {
     "requirements": "",

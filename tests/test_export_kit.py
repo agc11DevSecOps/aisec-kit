@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,7 @@ class ExportTests(unittest.TestCase):
             "kit/results/2026-11-16/run.json": "{}\n",
             "kit/Doc_ES": "old doc\n",
             "kit/tests/test_x.py": "pass\n",
+            "kit/tools/run.sh": "#!/bin/sh\necho run\n",
             "kit/adapters/github/ai-secure-pipeline.yml": "name: reusable\n",
             "fase1-lab/model.py": "lab code\n",
         }
@@ -51,6 +53,7 @@ class ExportTests(unittest.TestCase):
             {"path": "fase1-lab/model.py", "sha256": "cd" * 32, "reviewed": True}]}
         (self.lab / ".aisec").mkdir()
         (self.lab / ".aisec" / "reviewed_artifacts.json").write_text(json.dumps(reviewed), encoding="utf-8")
+        (self.lab / "kit" / "tools" / "run.sh").chmod(0o755)
         run(self.lab, "git", "init", "-q")
         run(self.lab, "git", "add", "-A")
         run(self.lab, "git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "lab")
@@ -130,6 +133,11 @@ class ExportTests(unittest.TestCase):
         manifest["files"]["aisec.py"]["sha256"] = export_kit.sha256(b"forged\n")
         (self.out / "EXPORT.json").write_text(json.dumps(manifest), encoding="utf-8")
         self.assertIn("differs from kit/aisec.py", "\n".join(export_kit.verify(self.out, self.kit)))
+
+    def test_executable_files_stay_executable(self) -> None:
+        export_kit.export(self.lab / "kit", self.out)
+        self.assertTrue(os.access(self.out / "tools" / "run.sh", os.X_OK))
+        self.assertFalse(os.access(self.out / "aisec.py", os.X_OK))
 
     def test_the_kit_describes_its_reviewed_artifacts_in_its_own_words(self) -> None:
         lab = {"description": "Instrucciones de agentes (texto del laboratorio)", "artifacts": []}

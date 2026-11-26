@@ -114,6 +114,11 @@ def export(kit: Path, out: Path) -> dict:
         raise ExportError(f"{out} exists and is not empty")
     revision = git(root, "rev-parse", "HEAD").decode().strip()
     tracked = [p for p in git(root, "ls-files", "-z", "--", pathspec).decode().split("\0") if p]
+    # git records whether a file is executable (mode 100755); a copy of the bytes alone loses it,
+    # and tools/eval_runner.sh arrived in the kit without +x (2026-11-26).
+    executable = {line.split("\t", 1)[1] for line in
+                  git(root, "ls-tree", "-r", "-z", revision, "--", pathspec).decode().split("\0")
+                  if line.startswith("100755 ")}
     files: dict[str, dict] = {}
     excluded: list[str] = []
 
@@ -123,6 +128,8 @@ def export(kit: Path, out: Path) -> dict:
         target = out / dest
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+        if origin in executable:
+            target.chmod(0o755)
         files[dest] = {"sha256": sha256(data), "from": origin}
 
     for path in tracked:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import stat
 import subprocess
@@ -320,6 +321,65 @@ class StepTimeoutTest(unittest.TestCase):
         for step_id in ("deps-pip-audit", "deps-osv"):
             self.assertLessEqual(steps[step_id]["timeout_seconds"] * (1 + steps[step_id]["retries"]), 360, step_id)
             self.assertTrue(steps[step_id]["network"], step_id)
+
+
+
+class FailFastTest(unittest.TestCase):
+    """In the expensive stages a run stops once an enforced gate already blocks; pr reports everything."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ran = self.root / "ran.txt"
+
+        def step(step_id: str, stage: str, ok: bool) -> dict:
+            body = (f"open({str(self.ran)!r}, 'a').write({step_id!r} + '\\n'); "
+                    + (f"import json; json.dump({{'findings': []}}, open('reports/aisec/{step_id}.json', 'w'))"
+                       if ok else "raise SystemExit(3)"))
+            return {"id": step_id, "stage": stage, "argv": ["{python}", "-c", body], "ok_exit_codes": [0],
+                    "evidence": f"{{evidence_dir}}/{step_id}.json"}
+
+        config = {"evidence_dir": "reports/aisec", "fail_fast_stages": ["evaluation"], "vars": {},
+                  "steps": [step("first", "evaluation", False), step("second", "evaluation", True),
+                            step("p1", "pr", False), step("p2", "pr", True)]}
+        gates = [{"id": f"G-{i}", "stage": st, "adapter": "findings", "mode": "enforce",
+                  "evidence": f"reports/aisec/{i}.json"} for i, st in
+                 (("first", "evaluation"), ("second", "evaluation"), ("p1", "pr"), ("p2", "pr"))]
+        (self.root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        (self.root / "policy.json").write_text(json.dumps({"schema_version": "1", "policy_version": "t",
+                                                           "gates": gates}), encoding="utf-8")
+
+    def run_stage(self, stage: str, *extra: str) -> tuple[int, str, list]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", stage, "--root", str(self.root), "--config",
+                               str(self.root / "config.json"), "--policy", str(self.root / "policy.json"),
+                               "--summary", str(self.root / "summary.md"), *extra])
+        ran = self.ran.read_text().split() if self.ran.exists() else []
+        return code, (self.root / "summary.md").read_text(), ran
+
+    def test_an_expensive_stage_stops_at_the_first_blocking_gate(self) -> None:
+        code, summary, ran = self.run_stage("evaluation")
+        self.assertEqual(code, 1)
+        self.assertEqual(ran, ["first"])  # "second" never started
+        self.assertIn("**Stopped early (fail fast):** G-first already blocks after first; not run: second", summary)
+        report = json.loads((self.root / "reports/aisec/report-evaluation.json").read_text())
+        self.assertEqual({s["id"]: s["status"] for s in report["steps"]}["second"], "not_run")
+
+    def test_pr_runs_every_step_so_the_developer_sees_everything(self) -> None:
+        code, summary, ran = self.run_stage("pr")
+        self.assertEqual((code, ran), (1, ["p1", "p2"]))
+        self.assertNotIn("Stopped early", summary)
+
+    def test_the_default_can_be_overridden_either_way(self) -> None:
+        self.assertEqual(self.run_stage("evaluation", "--no-fail-fast")[2], ["first", "second"])
+        self.ran.unlink()
+        self.assertEqual(self.run_stage("pr", "--fail-fast")[2], ["p1"])
+
+    def test_the_kit_fails_fast_where_steps_are_expensive(self) -> None:
+        config = aisec.load_config(aisec.DEFAULT_CONFIG)
+        self.assertEqual(config["fail_fast_stages"], ["supply_chain", "evaluation"])
 
 
 if __name__ == "__main__":

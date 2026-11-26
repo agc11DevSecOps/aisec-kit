@@ -178,7 +178,7 @@ jobs:
       - name: Behaviour evaluation (G8 guardrails, G9 agent security)
         # Variables (eval_target, agent_model, ...) come from the calling repository's .aisec/vars.json.
         # AISEC_API_KEY reaches only the steps that declare needs_api_key, and only if the caller passed it.
-        if: success() || failure()
+        # Runs only if the supply chain passed: a model that was not admitted is not worth evaluating.
         env:
           PROFILES: ${{ inputs.profiles }}
           AISEC_API_KEY: ${{ secrets.model_api_key }}
