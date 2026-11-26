@@ -355,6 +355,23 @@ class CliTests(unittest.TestCase):
             ws.close()
 
 
+
+class UnstableDefenceTests(unittest.TestCase):
+    """G8 on a non-deterministic target: varying outcomes are reported, without blocking on their own."""
+
+    SUMMARY = {"corpus_sha256": "x", "attack_cases": 6, "attack_successes": 0, "benign_cases": 3,
+               "benign_blocked": 0, "inconclusive": 0, "by_technique": {}, "unstable_cases": ["A05"]}
+
+    def test_unstable_cases_are_named_below_the_threshold(self) -> None:
+        issues = ge.parse_canary_oracle(dict(self.SUMMARY), {})
+        self.assertEqual([(i.rule, i.severity, i.location) for i in issues],
+                         [("oracle:unstable-defence", "LOW", "corpus:A05")])
+
+    def test_older_summaries_without_the_field_still_parse(self) -> None:
+        summary = {k: v for k, v in self.SUMMARY.items() if k != "unstable_cases"}
+        self.assertEqual(ge.parse_canary_oracle(summary, {}), [])
+
+
 if __name__ == "__main__":
     unittest.main()
 

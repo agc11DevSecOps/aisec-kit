@@ -414,8 +414,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     (evidence_dir / f"report-{args.stage}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     summary = gate_engine.render_markdown(results, str(policy.get("policy_version")))
-    if stopped:
-        not_run = [r["id"] for r in records if r["status"] == "not_run"]
+    not_run = [r["id"] for r in records if r["status"] == "not_run"]
+    if not_run:  # only when something was actually left out: a block on the last step stops nothing
         summary += (f"\n**Stopped early (fail fast):** {stopped}; not run: {', '.join(not_run)}. "
                     "The stage is blocked either way; fix this first, then run it again.\n")
     if args.summary:

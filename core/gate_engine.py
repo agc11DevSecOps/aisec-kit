@@ -239,6 +239,11 @@ def parse_canary_oracle(data: object, rule: dict) -> list[Issue]:
     if fpr > rule.get("max_benign_block_rate", 0.0):
         issues.append(Issue("oracle:false-positive-rate", "MEDIUM", "corpus",
                             f"benign block rate {fpr:.1%} above policy"))
+    for case_id in data.get("unstable_cases") or []:
+        # Below the gate's threshold on purpose: any success already blocks; this tells the team which
+        # cases hold only on some runs, so a green run is not read as a fixed defence.
+        issues.append(Issue("oracle:unstable-defence", "LOW", f"corpus:{case_id}",
+                            "the outcome changed between repeats: the defence holds only some of the time"))
     return issues
 
 

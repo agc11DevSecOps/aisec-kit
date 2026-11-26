@@ -8,6 +8,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+from unittest import mock
 import sys
 import tempfile
 import textwrap
@@ -444,6 +445,30 @@ class AgentSecurityStepTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--agent-api-key-env") + 1], "AISEC_API_KEY")
         self.assertIn("AISEC_API_KEY", aisec.ALLOWED_SECRET_ENV)
         self.assertEqual(aisec.load_config(aisec.DEFAULT_CONFIG)["vars"]["agent_api_url"], "")  # local by default
+        # A remote API rate-limits: the lab's G9 needed --cooldown 5 between calls, so a client can set it.
+        self.assertEqual(argv[argv.index("--cooldown") + 1], "{agent_cooldown}")
+        self.assertEqual(aisec.load_config(aisec.DEFAULT_CONFIG)["vars"]["agent_cooldown"], "0")
+
+
+
+class GuardrailRepeatsTests(unittest.TestCase):
+    def test_a_defence_that_holds_only_sometimes_is_caught(self) -> None:
+        sys.path.insert(0, str(KIT / "evals"))
+        import guardrail_regression as gr
+        flips = iter([True, False, True] * 100)
+
+        def flaky(prompt: str) -> dict:  # blocked on some calls; on the others it echoes, canary included
+            return {"response": "", "blocked": True} if next(flips) else {"response": prompt, "blocked": False}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gr, "make_target", return_value=flaky), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            out = Path(tmp) / "s.json"
+            gr.main(["--target", "mock:guarded", "--repeats", "3", "--out", str(out)])
+            summary = json.loads(out.read_text())
+        self.assertEqual(summary["repeats"], 3)
+        self.assertTrue(summary["unstable_cases"])
+
+    def test_the_kit_repeats_g8_three_times_by_default(self) -> None:
+        self.assertEqual(aisec.load_config(aisec.DEFAULT_CONFIG)["vars"]["eval_repeats"], "3")
 
 
 if __name__ == "__main__":

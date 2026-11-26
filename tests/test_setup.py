@@ -372,6 +372,14 @@ class FailFastTest(unittest.TestCase):
         self.assertEqual((code, ran), (1, ["p1", "p2"]))
         self.assertNotIn("Stopped early", summary)
 
+    def test_a_block_on_the_last_step_does_not_claim_an_early_stop(self) -> None:
+        config = json.loads((self.root / "config.json").read_text())
+        config["steps"] = [s for s in config["steps"] if s["id"] != "second"]
+        (self.root / "config.json").write_text(json.dumps(config))
+        code, summary, ran = self.run_stage("evaluation")
+        self.assertEqual((code, ran), (1, ["first"]))
+        self.assertNotIn("Stopped early", summary)
+
     def test_the_default_can_be_overridden_either_way(self) -> None:
         self.assertEqual(self.run_stage("evaluation", "--no-fail-fast")[2], ["first", "second"])
         self.ran.unlink()

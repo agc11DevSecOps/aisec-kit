@@ -38,7 +38,7 @@ Everything of `llm-app`, and:
 | --- | --- | --- |
 | G15 MCP gateway | agentgateway in front of every MCP server, with aisec-guard screening `tools/call` results, failClosed; declared in `.aisec/mcp-gateway.json` | The kit: aisec-guard, its demo configuration and the pinned agentgateway binary. The client deploys them in the agents' path |
 | aisec-guard's intent guard | A local model on the gateway's host (Ollama), or a remote one declared and approved | The client |
-| G9 agent security | `agent_model` in `.aisec/vars.json` (local by default; a remote API needs `agent_api_url` and the `model_api_key` secret, synthetic data only) | The kit: AgentDojo in a locked environment, built by the evaluation job |
+| G9 agent security | `agent_model` in `.aisec/vars.json` (local by default; a remote API needs `agent_api_url`, the `model_api_key` secret and usually `agent_cooldown` seconds between calls for its rate limit, synthetic data only; a small local model gives mostly inconclusive scenarios, so G9 blocks: use the model the agent really runs on, or one that chains tool calls well) | The kit: AgentDojo in a locked environment, built by the evaluation job |
 
 ## `coding-agent`: coding agents that act on the repository
 

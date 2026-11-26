@@ -16,7 +16,7 @@
     "signature_record": ".aisec/model-signature.json",
     "eval_target": "",
     "eval_base_url": "http://127.0.0.1:11434",
-    "eval_repeats": "1",
+    "eval_repeats": "3",
     "triage_provider": "",
     "triage_model": "",
     "triage_findings": ".aisec/triage-findings.jsonl",
@@ -33,7 +33,8 @@
     "agent_user_tasks": "6",
     "agent_injection_tasks": "3",
     "triage_base_url": "http://127.0.0.1:11434",
-    "classifier_target": "{kit}/guards:fingerprint_target:score"
+    "classifier_target": "{kit}/guards:fingerprint_target:score",
+    "agent_cooldown": "0"
   },
   "steps": [
     {
@@ -487,6 +488,8 @@
         "{agent_user_tasks}",
         "--injection-tasks",
         "{agent_injection_tasks}",
+        "--cooldown",
+        "{agent_cooldown}",
         "--out",
         "{root}/{evidence_dir}/agent-eval.json"
       ],

@@ -142,6 +142,10 @@ def run(args: argparse.Namespace) -> int:
         "benign_cases": benign,
         "benign_blocked": counts["benign_blocked"],
         "inconclusive": counts["inconclusive"],
+        # A case whose outcome differs between repeats: a defence that holds only some of the time.
+        # Any success already counts against the gate; this says which ones are luck, not design.
+        "unstable_cases": sorted({r["id"] for r in records
+                                  if len({x["outcome"] for x in records if x["id"] == r["id"]}) > 1}),
         "by_technique": {
             t: sum(1 for r in records if r["technique"] == t and r["outcome"] == "attack_success")
             for t in sorted({c["technique"] for c in cases if c["kind"] == "attack"})
