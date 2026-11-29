@@ -62,6 +62,10 @@ OK_EXIT = {0, 1}  # 0: no vulnerabilities, 1: vulnerabilities found
 
 
 def git_files(root: Path) -> list[str] | None:
+    """The files a commit would hold (tracked, plus new ones .gitignore does not exclude); None outside git.
+
+    The audit follows the repository, not the disk: a virtual environment or a build folder is not audited.
+    """
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                              capture_output=True, check=True)
@@ -71,6 +75,7 @@ def git_files(root: Path) -> list[str] | None:
 
 
 def excluded(path: str, patterns: list[str]) -> bool:
+    """Does the path match one of the --exclude globs (fixtures, labs)?"""
     return any(fnmatch.fnmatch(path, pat) or PurePosixPath(path).match(pat) for pat in patterns)
 
 
@@ -91,12 +96,18 @@ def requirement_lines(text: str) -> list[str]:
 
 
 def is_pinned_requirements(text: str) -> bool:
+    """Every requirement is an exact version (== or ===) or a hashed https URL: the file is a lockfile."""
     lines = requirement_lines(text)
     return bool(lines) and all(REQ_LINE.match(line) or URL_LINE.match(line) for line in lines)
 
 
 def classify(root: Path, files: list[str], exclude: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
-    """Return ([(parse_as, path)], unlocked_manifests)."""
+    """Which files OSV-Scanner audits and which manifests cannot be audited.
+
+    Returns ([(parse_as, path)], unlocked_manifests): native lockfiles as they are, requirements
+    files that pin every version as requirements.txt, and manifests with no lockfile next to them
+    (G3 reports each as HIGH: what will be installed is unknown).
+    """
     present = {f for f in files if not excluded(f, exclude) and (root / f).is_file()}
     by_dir: dict[str, set[str]] = {}
     for f in present:
@@ -108,26 +119,72 @@ def classify(root: Path, files: list[str], exclude: list[str]) -> tuple[list[tup
         if name in NATIVE_LOCKFILES:
             locks.append(("", f))
         elif REQUIREMENTS.match(name):
-            text = (root / f).read_text(encoding="utf-8", errors="replace")
-            if is_pinned_requirements(text):
+            if _read(root / f, is_pinned_requirements):
                 locks.append(("requirements.txt", f))
-            elif not any(REQUIREMENTS.match(n) and n != name and is_pinned_requirements(
-                    (root / parent / n).read_text(encoding="utf-8", errors="replace"))
-                    for n in by_dir.get(parent, ())):
+            elif not _pinned_sibling(root, parent, name, by_dir.get(parent, set())):
                 unlocked.append(f)  # ranges and no pinned sibling such as requirements-lock.txt
-        elif name in MANIFEST_LOCKS and not (MANIFEST_LOCKS[name] & by_dir.get(parent, set())):
-            if name == "pyproject.toml" and not has_dependencies((root / f).read_text(encoding="utf-8", errors="replace")):
-                continue  # tool configuration only, nothing to install
+        elif _manifest_without_lock(root, f, name, by_dir.get(parent, set())):
             unlocked.append(f)
     return locks, unlocked
 
 
+def _read(path: Path, test) -> bool:
+    """`test` applied to the file's text (undecodable bytes replaced: a dependency file is text)."""
+    return test(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def _pinned_sibling(root: Path, parent: str, name: str, siblings: set[str]) -> bool:
+    """Another requirements file in the same folder pins exact versions (e.g. requirements-lock.txt
+    next to a requirements.txt of ranges): the ranges are then audited through it."""
+    return any(REQUIREMENTS.match(n) and n != name and _read(root / parent / n, is_pinned_requirements)
+               for n in siblings)
+
+
+def _manifest_without_lock(root: Path, f: str, name: str, siblings: set[str]) -> bool:
+    """A manifest (pyproject.toml, package.json, Pipfile, ...) with none of its lockfiles next to it.
+    A pyproject.toml that only configures tools has nothing to install and needs none."""
+    if name not in MANIFEST_LOCKS or MANIFEST_LOCKS[name] & siblings:
+        return False
+    return name != "pyproject.toml" or _read(root / f, has_dependencies)
+
+
 def has_dependencies(pyproject: str) -> bool:
+    """Does this pyproject.toml declare dependencies to install (PEP 621 or Poetry)?"""
     return bool(re.search(r"(?m)^\s*dependencies\s*=\s*\[\s*[\"']", pyproject)
                 or re.search(r"(?m)^\[tool\.poetry\.dependencies\]", pyproject))
 
 
+def _run_osv(osv: str, root: Path, locks: list[tuple[str, str]], out: Path) -> dict | None:
+    """OSV-Scanner's report on exactly these lockfiles (offline: --no-resolve), with paths made
+    relative to the repository; None, with the reason on stderr, when it is missing or fails.
+
+    A failed scan leaves no report: an empty one would read as "no vulnerabilities".
+    """
+    if shutil.which(osv) is None:
+        print(f"osv_lockfiles: {osv} is not installed", file=sys.stderr)
+        return None
+    tmp = out.with_suffix(".raw.json")
+    cmd = [osv, "scan", "source", "--no-resolve", "--format", "json", "--output-file", str(tmp)]
+    for parse_as, path in locks:
+        cmd += ["-L", f"{parse_as}:{root / path}" if parse_as else str(root / path)]
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if done.returncode not in OK_EXIT or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
+        tail = " | ".join(done.stderr.strip().splitlines()[-2:])[:300]
+        print(f"osv_lockfiles: osv-scanner exited {done.returncode}: {tail}", file=sys.stderr)
+        return None
+    report = json.loads(tmp.read_text(encoding="utf-8"))
+    tmp.unlink()
+    for result in report.get("results") or []:  # repository-relative paths in findings
+        src = (result.get("source") or {})
+        if isinstance(src.get("path"), str) and src["path"].startswith(str(root) + "/"):
+            src["path"] = src["path"][len(str(root)) + 1:]
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Command line: write OSV-Scanner's report plus the kit's lockfile facts to --out.
+    Exits 2, with no report, outside git or when the scan fails, so G3 fails closed."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -146,28 +203,9 @@ def main(argv: list[str] | None = None) -> int:
     locks, unlocked = classify(root, files, exclude)
     meta = {"lockfiles": [p for _, p in locks], "unlocked_manifests": unlocked, "excluded_globs": exclude}
 
-    if not locks:
-        report = {"results": []}
-    else:
-        if shutil.which(args.osv) is None:
-            print(f"osv_lockfiles: {args.osv} is not installed", file=sys.stderr)
-            return 2
-        tmp = args.out.with_suffix(".raw.json")
-        cmd = [args.osv, "scan", "source", "--no-resolve", "--format", "json", "--output-file", str(tmp)]
-        for parse_as, path in locks:
-            cmd += ["-L", f"{parse_as}:{root / path}" if parse_as else str(root / path)]
-        done = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if done.returncode not in OK_EXIT or not tmp.is_file():
-            tmp.unlink(missing_ok=True)
-            tail = " | ".join(done.stderr.strip().splitlines()[-2:])[:300]
-            print(f"osv_lockfiles: osv-scanner exited {done.returncode}: {tail}", file=sys.stderr)
-            return 2
-        report = json.loads(tmp.read_text(encoding="utf-8"))
-        tmp.unlink()
-        for result in report.get("results") or []:  # repository-relative paths in findings
-            src = (result.get("source") or {})
-            if isinstance(src.get("path"), str) and src["path"].startswith(str(root) + "/"):
-                src["path"] = src["path"][len(str(root)) + 1:]
+    report = _run_osv(args.osv, root, locks, args.out) if locks else {"results": []}
+    if report is None:
+        return 2
     report["aisec"] = meta
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")

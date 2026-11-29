@@ -25,31 +25,33 @@ import yaml
 AGENT_ACTIONS = re.compile(
     r"^(anthropics/claude-code(-base)?-action|openai/codex-action|google-github-actions/run-gemini-cli|"
     r"google-gemini/gemini-cli-action|all-hands-ai/openhands[\w-]*|github/copilot[\w-]*|"
-    r"sourcegraph/amp[\w-]*|block/goose[\w-]*)(@|$)", re.I)
+    r"sourcegraph/amp[\w-]*|block/goose[\w-]*)(@|$)", re.IGNORECASE)
 AGENT_CLI = re.compile(
-    r"(^|[\s;&|(])(claude|codex|gemini|aider|opencode|cursor-agent|goose|openhands|amp)\s+(-|exec|run|-p|\")", re.I)
+    r"(^|[\s;&|(])(claude|codex|gemini|aider|opencode|cursor-agent|goose|openhands|amp)\s+(-|exec|run|-p|\")", re.IGNORECASE)
 UNTRUSTED_TRIGGERS = {"pull_request_target", "issues", "issue_comment", "pull_request_review",
                       "pull_request_review_comment", "discussion", "discussion_comment", "workflow_run"}
 UNTRUSTED_FIELDS = re.compile(
     r"\$\{\{[^}]*github\.(event\.(issue|pull_request|comment|review|discussion|head_commit)\.[\w.]*"
-    r"(title|body|message|ref|label|name|email)|head_ref)[^}]*\}\}", re.I)
+    r"(title|body|message|ref|label|name|email)|head_ref)[^}]*\}\}", re.IGNORECASE)
 GITLAB_UNTRUSTED = re.compile(
     r"\$\{?(CI_MERGE_REQUEST_TITLE|CI_MERGE_REQUEST_DESCRIPTION|CI_COMMIT_MESSAGE|CI_COMMIT_TITLE|"
     r"CI_COMMIT_DESCRIPTION|CI_MERGE_REQUEST_SOURCE_BRANCH_NAME|CI_COMMIT_REF_NAME)\}?")
 APPROVAL_BYPASS = re.compile(
     r"--dangerously-skip-permissions|--yolo|--full-auto|danger-full-access|bypassPermissions|"
-    r"--dangerously-bypass-approvals-and-sandbox|approval[-_]policy[\"'\s:=]+never", re.I)
-TOOL_LIMIT = re.compile(r"allowed[-_]?tools|disallowed[-_]?tools|--sandbox|sandbox[-_]mode|read-only|permission-mode", re.I)
-SECRET_REF = re.compile(r"\$\{\{\s*secrets\.(?!GITHUB_TOKEN\b)\w+", re.I)
+    r"--dangerously-bypass-approvals-and-sandbox|approval[-_]policy[\"'\s:=]+never", re.IGNORECASE)
+TOOL_LIMIT = re.compile(r"allowed[-_]?tools|disallowed[-_]?tools|--sandbox|sandbox[-_]mode|read-only|permission-mode", re.IGNORECASE)
+SECRET_REF = re.compile(r"\$\{\{\s*secrets\.(?!GITHUB_TOKEN\b)\w+", re.IGNORECASE)
 SHA_PIN = re.compile(r"@[0-9a-f]{40}$")
 WRITE_SCOPES = {"contents", "pull-requests", "issues", "actions", "id-token", "packages", "deployments"}
 
 
 def _finding(rule: str, severity: str, location: str, title: str) -> dict:
+    """One finding in the evidence format the gate engine reads."""
     return {"rule": rule, "severity": severity, "location": location, "title": title}
 
 
 def _triggers(workflow: dict) -> set[str]:
+    """The events that start a workflow, whichever way `on:` is written."""
     on = workflow.get("on", workflow.get(True))  # YAML 1.1 parses the bare key `on` as True
     if isinstance(on, str):
         return {on}
@@ -71,7 +73,62 @@ def _write_permissions(perms: object) -> tuple[bool, bool]:
     return True, False
 
 
+def _agent_steps(job: dict) -> list[tuple[int, dict]]:
+    """(index, step) of every step that runs a known coding agent, as an action or on the command line."""
+    steps = []
+    for index, step in enumerate(job.get("steps") or []):
+        if isinstance(step, dict) and (AGENT_ACTIONS.match(str(step.get("uses", "")))
+                                       or AGENT_CLI.search(str(step.get("run", "")))):
+            steps.append((index, step))
+    return steps
+
+
+def _job_findings(job: dict, workflow: dict, untrusted: list[str], where: str) -> list[dict]:
+    """The job around an agent: attacker-controlled triggers, and what the agent can act with
+    (a write token, secrets, or permissions nobody declared)."""
+    findings = []
+    has_write, declared = _write_permissions(job.get("permissions", workflow.get("permissions")))
+    has_secrets = bool(SECRET_REF.search(json.dumps(job, default=str)))
+    if untrusted and (has_write or has_secrets):
+        findings.append(_finding("untrusted-trigger-with-privilege", "CRITICAL", where,
+                                 f"agent runs on {', '.join(untrusted)} with "
+                                 f"{'a write token' if has_write else 'secrets'}: injected text can act with them"))
+    elif untrusted:
+        findings.append(_finding("untrusted-trigger", "HIGH", where,
+                                 f"agent runs on {', '.join(untrusted)}, which carries attacker-controlled text"))
+    if not declared:
+        findings.append(_finding("permissions-not-declared", "HIGH", where,
+                                 "no explicit permissions for a job that runs an agent"))
+    elif has_write:
+        findings.append(_finding("write-permission", "MEDIUM", where,
+                                 "agent job holds a write-scoped token; require human review of its output"))
+    return findings
+
+
+def _agent_step_findings(step: dict, where: str) -> list[dict]:
+    """One agent step: untrusted text in its prompt, approvals or sandbox switched off, no tool
+    restriction, and an action referenced by a tag that can move."""
+    findings = []
+    step_text = json.dumps(step, default=str)
+    if UNTRUSTED_FIELDS.search(step_text):
+        findings.append(_finding("untrusted-text-in-prompt", "HIGH", where,
+                                 "issue/PR text is interpolated into the agent step"))
+    if APPROVAL_BYPASS.search(step_text):
+        findings.append(_finding("approval-bypass", "HIGH", where,
+                                 "agent runs with approvals or sandbox disabled"))
+    if not TOOL_LIMIT.search(step_text):
+        findings.append(_finding("no-tool-restriction", "MEDIUM", where,
+                                 "no tool allow-list or sandbox setting on the agent step"))
+    uses = str(step.get("uses", ""))
+    if uses and not uses.startswith("./") and not SHA_PIN.search(uses):
+        findings.append(_finding("agent-action-not-pinned", "MEDIUM", where,
+                                 "agent action referenced by a mutable tag"))
+    return findings
+
+
 def scan_github_workflow(path: Path, rel: str) -> list[dict]:
+    """Every job of a GitHub Actions workflow that runs a coding agent: the job's exposure
+    (_job_findings), then each agent step (_agent_step_findings)."""
     try:
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError:
@@ -79,58 +136,21 @@ def scan_github_workflow(path: Path, rel: str) -> list[dict]:
     if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
         return []
     findings = []
-    triggers = _triggers(workflow)
-    untrusted = sorted(triggers & UNTRUSTED_TRIGGERS)
+    untrusted = sorted(_triggers(workflow) & UNTRUSTED_TRIGGERS)
     for job_name, job in workflow["jobs"].items():
-        if not isinstance(job, dict):
-            continue
-        agent_steps = []
-        for index, step in enumerate(job.get("steps") or []):
-            if not isinstance(step, dict):
-                continue
-            uses, run = str(step.get("uses", "")), str(step.get("run", ""))
-            if AGENT_ACTIONS.match(uses) or AGENT_CLI.search(run):
-                agent_steps.append((index, step))
+        agent_steps = _agent_steps(job) if isinstance(job, dict) else []
         if not agent_steps:
             continue
         where = f"{rel}:{job_name}"
-        job_text = json.dumps(job, default=str)
-        has_write, declared = _write_permissions(job.get("permissions", workflow.get("permissions")))
-        has_secrets = bool(SECRET_REF.search(job_text))
-
-        if untrusted and (has_write or has_secrets):
-            findings.append(_finding("untrusted-trigger-with-privilege", "CRITICAL", where,
-                                     f"agent runs on {', '.join(untrusted)} with "
-                                     f"{'a write token' if has_write else 'secrets'}: injected text can act with them"))
-        elif untrusted:
-            findings.append(_finding("untrusted-trigger", "HIGH", where,
-                                     f"agent runs on {', '.join(untrusted)}, which carries attacker-controlled text"))
-        if not declared:
-            findings.append(_finding("permissions-not-declared", "HIGH", where,
-                                     "no explicit permissions for a job that runs an agent"))
-        elif has_write:
-            findings.append(_finding("write-permission", "MEDIUM", where,
-                                     "agent job holds a write-scoped token; require human review of its output"))
+        findings += _job_findings(job, workflow, untrusted, where)
         for index, step in agent_steps:
-            step_text = json.dumps(step, default=str)
-            step_where = f"{where}:step{index + 1}"
-            if UNTRUSTED_FIELDS.search(step_text):
-                findings.append(_finding("untrusted-text-in-prompt", "HIGH", step_where,
-                                         "issue/PR text is interpolated into the agent step"))
-            if APPROVAL_BYPASS.search(step_text):
-                findings.append(_finding("approval-bypass", "HIGH", step_where,
-                                         "agent runs with approvals or sandbox disabled"))
-            if not TOOL_LIMIT.search(step_text):
-                findings.append(_finding("no-tool-restriction", "MEDIUM", step_where,
-                                         "no tool allow-list or sandbox setting on the agent step"))
-            uses = str(step.get("uses", ""))
-            if uses and not uses.startswith("./") and not SHA_PIN.search(uses):
-                findings.append(_finding("agent-action-not-pinned", "MEDIUM", step_where,
-                                         "agent action referenced by a mutable tag"))
+            findings += _agent_step_findings(step, f"{where}:step{index + 1}")
     return findings
 
 
 def scan_gitlab_ci(path: Path, rel: str) -> list[dict]:
+    """Every GitLab CI job whose scripts run a coding agent: merge request or commit text passed to it,
+    approvals or sandbox switched off, no tool restriction."""
     try:
         config = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError:
@@ -155,6 +175,7 @@ def scan_gitlab_ci(path: Path, rel: str) -> list[dict]:
 
 
 def scan(root: Path) -> dict:
+    """All GitHub Actions workflows and the GitLab CI file of a repository; never runs any of them."""
     findings, scanned = [], []
     workflow_dir = root / ".github" / "workflows"
     for path in sorted(workflow_dir.glob("*.y*ml")) if workflow_dir.is_dir() else []:
@@ -169,6 +190,7 @@ def scan(root: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: write the G11 findings for --root to --out. Always exits 0: the gate decides."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--out", type=Path, required=True)
