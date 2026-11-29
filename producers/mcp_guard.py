@@ -22,11 +22,11 @@ from pathlib import Path
 
 CONFIG_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_config.json", "mcp_settings.json"}
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "reports", "work", ".tools"}
-SECRET_KEY = re.compile(r"(key|token|secret|password|passwd|authorization|credential)", re.I)
+SECRET_KEY = re.compile(r"(key|token|secret|password|passwd|authorization|credential)", re.IGNORECASE)
 REFERENCE = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_:.-]*\}?$|^\$\{\{.*\}\}$|^<.*>$|^$")
 EXACT_NPM = re.compile(r"^(@[\w.-]+/)?[\w.-]+@\d+\.\d+\.\d+[\w.+-]*$")
 EXACT_PY = re.compile(r"^[\w.-]+(\[[\w,.-]+\])?==\d+(\.\d+)*[\w.+-]*$")
-LOOPBACK = re.compile(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", re.I)
+LOOPBACK = re.compile(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", re.IGNORECASE)
 
 
 def canonical_hash(entry: dict) -> str:

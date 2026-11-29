@@ -36,30 +36,35 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mcp_guard import CONFIG_NAMES, SKIP_DIRS  # noqa: E402  (same discovery of client configs)
 
-LOOPBACK_HOST = re.compile(r"^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)(:\d+)?$", re.I)
-LOOPBACK_URL = re.compile(r"^https?://(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(/|$)", re.I)
+LOOPBACK_HOST = re.compile(r"^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)(:\d+)?$", re.IGNORECASE)
+LOOPBACK_URL = re.compile(r"^https?://(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(/|$)", re.IGNORECASE)
 
 
 def _finding(rule: str, severity: str, location: str, title: str) -> dict:
+    """One finding in the evidence format the gate engine reads."""
     return {"rule": rule, "severity": severity, "location": location, "title": title}
 
 
 def _load(path: Path) -> object:
+    """A config file as data: JSON by extension, YAML otherwise (safe_load: no tags, no code)."""
     text = path.read_text(encoding="utf-8")
     return json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
 
 
 def _host(address: str) -> str:
+    """host[:port] of an address or URL, lower-case, without scheme or path."""
     return address.split("://", 1)[-1].split("/", 1)[0].strip().lower()
 
 
 def _processors(node: dict) -> list[dict]:
+    """The mcpGuardrails processors declared in this node's own policies."""
     policies = node.get("policies") if isinstance(node.get("policies"), dict) else {}
     guard = policies.get("mcpGuardrails") if isinstance(policies.get("mcpGuardrails"), dict) else {}
     return [p for p in guard.get("processors") or [] if isinstance(p, dict)]
 
 
 def _screens_tool_results(proc: dict) -> bool:
+    """Does this processor see tools/call responses (response, both or all), where poisoned results arrive?"""
     methods = proc.get("methods") if isinstance(proc.get("methods"), dict) else {}
     phase = methods.get("tools/call")
     phases = {str(x).lower() for x in (phase if isinstance(phase, list) else [phase])}
@@ -85,44 +90,44 @@ def mcp_blocks(node: object, path: str = "", inherited: list | None = None):
             yield from mcp_blocks(value, f"{path}[{index}]", inherited)
 
 
-def check_gateway(config: object, where: str, guard_listen: str | None) -> list[dict]:
-    """Every MCP target needs, from its route, backend or own policies, a remote processor that
-    screens tools/call responses, fails closed and calls the address aisec-guard listens on."""
+def _processor_findings(proc: dict, loc: str) -> list[dict]:
+    """One guardrail processor: it must fail closed (and say so) and reach the guard on loopback."""
     findings = []
-    if not isinstance(config, dict):
-        return [_finding("gateway-config-unparseable", "HIGH", where, "gateway config is not a mapping")]
-    blocks = list(mcp_blocks(config))
-    if not blocks:
-        findings.append(_finding("gateway-without-mcp", "HIGH", where, "no MCP backend found in the gateway config"))
-    for location, mcp, inherited in blocks:
-        targets = [t for t in mcp.get("targets") or [] if isinstance(t, dict)] or [{}]
-        for index, target in enumerate(targets):
-            name = target.get("name") or f"targets[{index}]"
-            loc = f"{where}:{location}/{name}"
-            remote = [p for p in inherited + _processors(target) if p.get("kind") == "remote"]
-            for proc in remote:
-                mode = proc.get("failureMode")
-                if mode not in (None, "failClosed"):
-                    findings.append(_finding("guard-fails-open", "HIGH", loc,
-                                             f"guardrail processor has failureMode {mode!r}: if the guard is down, traffic passes"))
-                elif mode is None:
-                    findings.append(_finding("guard-failure-mode-implicit", "LOW", loc,
-                                             "failureMode relies on the default (failClosed): set it explicitly"))
-                host = _host(str(proc.get("host") or ""))
-                if host and not LOOPBACK_HOST.match(host):
-                    findings.append(_finding("guard-over-network", "MEDIUM", loc,
-                                             "guard reached over the network in plaintext gRPC; keep it on loopback or add mTLS"))
-            if not remote:
-                findings.append(_finding("no-guard-processor", "CRITICAL", loc,
-                                         "MCP traffic has no remote guardrail: tool results reach the agent unchecked"))
-                continue
-            screening = [p for p in remote if _screens_tool_results(p)]
-            if not screening:
-                findings.append(_finding("tool-results-not-screened", "HIGH", loc,
-                                         "no processor checks tools/call responses (methods must map tools/call to response or both)"))
-            elif guard_listen and not any(_host(str(p.get("host") or "")) == _host(guard_listen) for p in screening):
-                findings.append(_finding("guard-address-mismatch", "HIGH", loc,
-                                         f"the processor that screens tool results does not call aisec-guard at {guard_listen}"))
+    mode = proc.get("failureMode")
+    if mode not in (None, "failClosed"):
+        findings.append(_finding("guard-fails-open", "HIGH", loc,
+                                 f"guardrail processor has failureMode {mode!r}: if the guard is down, traffic passes"))
+    elif mode is None:
+        findings.append(_finding("guard-failure-mode-implicit", "LOW", loc,
+                                 "failureMode relies on the default (failClosed): set it explicitly"))
+    host = _host(str(proc.get("host") or ""))
+    if host and not LOOPBACK_HOST.match(host):
+        findings.append(_finding("guard-over-network", "MEDIUM", loc,
+                                 "guard reached over the network in plaintext gRPC; keep it on loopback or add mTLS"))
+    return findings
+
+
+def _target_findings(remote: list[dict], loc: str, guard_listen: str | None) -> list[dict]:
+    """One MCP target, given the remote processors that apply to it: there must be one, one of them
+    must screen tools/call responses, and that one must call the address aisec-guard listens on."""
+    findings = [f for proc in remote for f in _processor_findings(proc, loc)]
+    if not remote:
+        return [_finding("no-guard-processor", "CRITICAL", loc,
+                         "MCP traffic has no remote guardrail: tool results reach the agent unchecked")]
+    screening = [p for p in remote if _screens_tool_results(p)]
+    if not screening:
+        findings.append(_finding("tool-results-not-screened", "HIGH", loc,
+                                 "no processor checks tools/call responses (methods must map tools/call to response or both)"))
+    elif guard_listen and not any(_host(str(p.get("host") or "")) == _host(guard_listen) for p in screening):
+        findings.append(_finding("guard-address-mismatch", "HIGH", loc,
+                                 f"the processor that screens tool results does not call aisec-guard at {guard_listen}"))
+    return findings
+
+
+def _settings_findings(config: dict, where: str) -> list[dict]:
+    """The gateway's own settings: no session key written in the file, and admin, readiness and stats
+    endpoints on loopback (admin pinned explicitly)."""
+    findings = []
     settings = config.get("config") if isinstance(config.get("config"), dict) else {}
     session = settings.get("session") if isinstance(settings.get("session"), dict) else {}
     if session.get("key"):
@@ -140,7 +145,28 @@ def check_gateway(config: object, where: str, guard_listen: str | None) -> list[
     return findings
 
 
+def check_gateway(config: object, where: str, guard_listen: str | None) -> list[dict]:
+    """Every MCP target needs, from its route, backend or own policies, a remote processor that
+    screens tools/call responses, fails closed and calls the address aisec-guard listens on;
+    then the gateway's own settings (_settings_findings)."""
+    if not isinstance(config, dict):
+        return [_finding("gateway-config-unparseable", "HIGH", where, "gateway config is not a mapping")]
+    findings = []
+    blocks = list(mcp_blocks(config))
+    if not blocks:
+        findings.append(_finding("gateway-without-mcp", "HIGH", where, "no MCP backend found in the gateway config"))
+    for location, mcp, inherited in blocks:
+        targets = [t for t in mcp.get("targets") or [] if isinstance(t, dict)] or [{}]
+        for index, target in enumerate(targets):
+            loc = f"{where}:{location}/{target.get('name') or f'targets[{index}]'}"
+            remote = [p for p in inherited + _processors(target) if p.get("kind") == "remote"]
+            findings += _target_findings(remote, loc, guard_listen)
+    return findings + _settings_findings(config, where)
+
+
 def check_guard(config: object, where: str, manifest: dict) -> list[dict]:
+    """aisec-guard's own config: it listens on loopback, has a reviewer model, sends tool results to a
+    model outside this machine only with a declared approval, and does not let non-text results pass."""
     if not isinstance(config, dict):
         return [_finding("guard-config-unparseable", "HIGH", where, "aisec-guard config is not a mapping")]
     findings = []
@@ -165,6 +191,8 @@ def check_guard(config: object, where: str, manifest: dict) -> list[dict]:
 
 
 def check_clients(root: Path, gateway_url: str, bypass: dict[str, str]) -> tuple[list[str], list[dict]]:
+    """Every MCP client config (found as mcp_guard finds them) must point its servers at gateway_url;
+    any other URL or a local command is a bypass unless the declaration allows it with a reason."""
     scanned, findings = [], []
     target = gateway_url.rstrip("/").lower()
     for path in sorted(root.rglob("*.json")):
@@ -190,29 +218,9 @@ def check_clients(root: Path, gateway_url: str, bypass: dict[str, str]) -> tuple
     return scanned, findings
 
 
-def scan(root: Path, manifest_path: Path) -> dict:
-    # Declared paths are resolved below, so the root must be too: on macOS the temporary and
-    # many home folders sit behind a symlink (/var -> /private/var), and a resolved file is
-    # never "inside" an unresolved root.
-    root, manifest_path = root.resolve(), manifest_path.resolve()
-    report = {"producer": "gateway-guard", "manifest": None, "clients_scanned": [], "findings": []}
-    findings = report["findings"]
-    if not manifest_path.is_file():
-        findings.append(_finding("no-gateway-declared", "HIGH", ".aisec/mcp-gateway.json",
-                                 "agents with MCP tools must declare the gateway and aisec-guard in front of them"))
-        return report
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        findings.append(_finding("gateway-declaration-unparseable", "HIGH", ".aisec/mcp-gateway.json", "not valid JSON"))
-        return report
-    report["manifest"] = manifest_path.relative_to(root).as_posix() if manifest_path.is_relative_to(root) else str(manifest_path)
-    for key in ("gateway_config", "guard_config", "gateway_url"):
-        if not manifest.get(key):
-            findings.append(_finding("gateway-declaration-incomplete", "HIGH", f".aisec/mcp-gateway.json:{key}", f"{key} is required"))
-    if findings:
-        return report
-
+def _load_declared(root: Path, manifest: dict, findings: list[dict]) -> dict:
+    """The gateway and guard configs the declaration names, parsed; a missing, outside or
+    unparseable one is a finding instead."""
     loaded = {}
     for key in ("gateway_config", "guard_config"):
         path = (root / manifest[key]).resolve()
@@ -223,12 +231,12 @@ def scan(root: Path, manifest_path: Path) -> dict:
             loaded[key] = _load(path)
         except (OSError, json.JSONDecodeError, yaml.YAMLError, UnicodeDecodeError):
             findings.append(_finding(f"{key.split('_')[0]}-config-unparseable", "HIGH", manifest[key], "could not be parsed"))
-    guard_listen = str(loaded["guard_config"].get("listen") or "") if isinstance(loaded.get("guard_config"), dict) else None
-    if "gateway_config" in loaded:
-        findings += check_gateway(loaded["gateway_config"], manifest["gateway_config"], guard_listen)
-    if "guard_config" in loaded:
-        findings += check_guard(loaded["guard_config"], manifest["guard_config"], manifest)
+    return loaded
 
+
+def _allowed_bypass(manifest: dict, findings: list[dict]) -> dict[str, str]:
+    """{server name: reason} for the servers the declaration lets agents reach directly.
+    An entry without both a name and a reason is a finding, never an exemption."""
     bypass = {}
     for item in manifest.get("bypass_allowed") or []:
         if isinstance(item, dict) and item.get("name") and item.get("reason"):
@@ -236,6 +244,48 @@ def scan(root: Path, manifest_path: Path) -> dict:
         else:
             findings.append(_finding("bypass-without-reason", "HIGH", ".aisec/mcp-gateway.json:bypass_allowed",
                                      "every direct server needs a name and a reason"))
+    return bypass
+
+
+def _read_declaration(root: Path, manifest_path: Path, report: dict) -> dict | None:
+    """The repository's .aisec/mcp-gateway.json, or None with the reason in report["findings"]:
+    absent, not valid JSON, or missing gateway_config, guard_config or gateway_url."""
+    findings = report["findings"]
+    if not manifest_path.is_file():
+        findings.append(_finding("no-gateway-declared", "HIGH", ".aisec/mcp-gateway.json",
+                                 "agents with MCP tools must declare the gateway and aisec-guard in front of them"))
+        return None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        findings.append(_finding("gateway-declaration-unparseable", "HIGH", ".aisec/mcp-gateway.json", "not valid JSON"))
+        return None
+    report["manifest"] = manifest_path.relative_to(root).as_posix() if manifest_path.is_relative_to(root) else str(manifest_path)
+    for key in ("gateway_config", "guard_config", "gateway_url"):
+        if not manifest.get(key):
+            findings.append(_finding("gateway-declaration-incomplete", "HIGH", f".aisec/mcp-gateway.json:{key}", f"{key} is required"))
+    return None if findings else manifest
+
+
+def scan(root: Path, manifest_path: Path) -> dict:
+    """Check the declared gateway and guard configs, and that every MCP client config in the
+    repository sends its servers through the gateway (or is an allowed, reasoned bypass)."""
+    # Declared paths are resolved below, so the root must be too: on macOS the temporary and
+    # many home folders sit behind a symlink (/var -> /private/var), and a resolved file is
+    # never "inside" an unresolved root.
+    root, manifest_path = root.resolve(), manifest_path.resolve()
+    report = {"producer": "gateway-guard", "manifest": None, "clients_scanned": [], "findings": []}
+    findings = report["findings"]
+    manifest = _read_declaration(root, manifest_path, report)
+    if manifest is None:
+        return report
+    loaded = _load_declared(root, manifest, findings)
+    guard_listen = str(loaded["guard_config"].get("listen") or "") if isinstance(loaded.get("guard_config"), dict) else None
+    if "gateway_config" in loaded:
+        findings += check_gateway(loaded["gateway_config"], manifest["gateway_config"], guard_listen)
+    if "guard_config" in loaded:
+        findings += check_guard(loaded["guard_config"], manifest["guard_config"], manifest)
+    bypass = _allowed_bypass(manifest, findings)
     report["bypass_allowed"] = bypass
     report["clients_scanned"], client_findings = check_clients(root, str(manifest["gateway_url"]), bypass)
     findings += client_findings
@@ -243,6 +293,7 @@ def scan(root: Path, manifest_path: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: write the G15 findings for --root to --out. Always exits 0: the gate decides."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--manifest", type=Path, help="default: <root>/.aisec/mcp-gateway.json")
