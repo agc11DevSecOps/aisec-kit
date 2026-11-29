@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
 # SPDX-License-Identifier: Apache-2.0
-"""F1b model provenance, AIBOM and admission decision (standard library only).
+"""Model provenance for G6: AIBOM, integrity and a deny-by-default admission decision (standard library only).
 
 The module never loads a model, never downloads anything and never runs a
 signer or scanner. It hashes local files, builds a CycloneDX 1.6 ML-BOM, compares
@@ -17,13 +17,12 @@ import argparse
 import hashlib
 import json
 import re
-import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-TOOL_NAME = "f1-model-provenance"
+TOOL_NAME = "aisec-kit-model-provenance"
 TOOL_VERSION = "1.0.0"
 MAX_FILES = 10_000
 CHUNK = 1024 * 1024
@@ -160,6 +159,10 @@ def _model_component(aibom: dict[str, Any]) -> dict[str, Any]:
 
 
 def aibom_file_hashes(aibom: dict[str, Any]) -> dict[str, str]:
+    """{file name: SHA-256} of the model component's files, as approved in the AIBOM (PV4).
+
+    A file listed without exactly one SHA-256 makes the AIBOM unusable.
+    """
     result: dict[str, str] = {}
     for item in _model_component(aibom).get("components", []):
         if not isinstance(item, dict) or item.get("type") != "file":
@@ -301,6 +304,8 @@ def check_signature(evidence: dict[str, Any] | None, policy: dict[str, Any], dig
 
 @dataclass
 class Decision:
+    """The admission outcome: allow, require_review or deny, the manifest digest it applies to, and why."""
+
     decision: str
     manifest_sha256: str | None
     deny_reasons: list[str] = field(default_factory=list)
@@ -308,6 +313,7 @@ class Decision:
     completeness: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
+        """The decision record G6 reads (adapter model_admission), stamped with this tool's name and version."""
         return {"tool": TOOL_NAME, "version": TOOL_VERSION, **self.__dict__}
 
 
@@ -356,6 +362,8 @@ def _load_json(path: Path | None) -> dict[str, Any] | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: aibom, digest, record-signature and admit. `admit` exits 0 only on allow;
+    unreadable evidence is a deny, never an error that could be skipped."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
