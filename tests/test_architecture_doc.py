@@ -39,11 +39,7 @@ class ArchitectureDocTests(unittest.TestCase):
         self.assertIn("no rule registry is", DOC)
 
     def test_platform_table_matches_the_first_run_matrix(self) -> None:
-        # packaging/github/... where the kit is developed; .github/... once exported (tools/export_kit.py)
-        ci_path = KIT / "packaging/github/workflows/ci.yml"
-        if not ci_path.is_file():
-            ci_path = KIT / ".github/workflows/ci.yml"
-        ci = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
+        ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         for label in ci["jobs"]["first-run"]["strategy"]["matrix"]["os"]:
             self.assertIn(f"CI (`{label}`)", DOC, label)
 

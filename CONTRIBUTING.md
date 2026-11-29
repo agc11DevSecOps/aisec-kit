@@ -1,6 +1,6 @@
 # Contributing
 
-aisec-kit is maintained by Alberto Galán (Neocupsec). Thank you for helping. Three rules keep the kit trustworthy:
+aisec-kit is maintained by Alberto Galán (Neocupsec). Thank you for helping. Five rules keep the kit trustworthy:
 
 1. **Sign off every commit** (Developer Certificate of Origin, https://developercertificate.org):
    `git commit -s`. The line `Signed-off-by: Your Name <you@example.com>` certifies that you

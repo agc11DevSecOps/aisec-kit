@@ -311,4 +311,4 @@ product; it is one concrete instance of section 3.
 | Model endpoint | Ollama on loopback with qwen3:8b as the reviewer, and Prompt Guard as the classifier |
 | Hardware | A laptop GPU; the operator caps its clock during long evaluations to keep it below 85 °C, which only trades speed for temperature |
 | Remote model API | OpenCode Console (zero retention), for G9 with synthetic AgentDojo data only |
-| CI | GitHub Actions on private repositories: the lab, `aisec-kit` and a consumer demo |
+| CI | GitHub Actions on private repositories: `aisec-kit`, a consumer demo and the author's lab |
