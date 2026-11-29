@@ -17,12 +17,14 @@ import sys
 from pathlib import Path
 
 
-
 def sha256(path: Path) -> str | None:
+    """SHA-256 of a file, or None when it does not exist (a reviewed artifact that disappeared)."""
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: record each reviewed artifact's current hash next to its pinned one for G7,
+    or with --update re-pin them after a review. Refuses paths outside the repository (exit 2)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--manifest", type=Path, required=True)

@@ -30,6 +30,9 @@ CLEAN, ISSUES, NO_SUPPORTED_FILES = 0, 1, 3
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: ModelScan's report for G6 (exit 0), or no report (exit 2) when it is missing,
+    fails or cannot scan a file that could run code. A folder of only safetensors and metadata is
+    recorded as nothing to scan."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
