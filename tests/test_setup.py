@@ -228,6 +228,26 @@ class HookMessagesTest(unittest.TestCase):
         self.assertNotIn("noise", text)
 
 
+class HookChecksTest(unittest.TestCase):
+    def test_a_client_commit_runs_the_gates_but_not_the_kit_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = [label for label, _ in pre_commit.checks_for(Path(tmp))]
+        self.assertEqual(labels, ["environment (aisec.py doctor)", "PR gates"])
+
+    def test_a_commit_in_the_kit_also_runs_its_tests(self) -> None:
+        labels = [label for label, _ in pre_commit.checks_for(KIT)]
+        self.assertEqual(labels[:3], ["environment (aisec.py doctor)", "kit tests", "PR gates"])
+
+    def test_the_gates_use_the_repository_policy_and_exceptions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".aisec").mkdir()
+            for name in ("policy.json", "exceptions.json"):
+                (Path(tmp) / ".aisec" / name).write_text("{}", encoding="utf-8")
+            gates = dict(pre_commit.checks_for(Path(tmp)))["PR gates"]
+        self.assertIn("--policy", gates)
+        self.assertIn("--exceptions", gates)
+
+
 
 def running(pid: int) -> bool:
     """Alive and not a zombie (a killed orphan waits for init to reap it, which some containers never do)."""
