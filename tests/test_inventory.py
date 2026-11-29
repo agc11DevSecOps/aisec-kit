@@ -18,30 +18,16 @@ import unittest
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(KIT / "tools"))
 sys.path.insert(0, str(KIT / "producers"))
-import export_kit  # noqa: E402
 import hash_manifest  # noqa: E402
 
 DOC = (KIT / "docs" / "INVENTORY.md").read_text(encoding="utf-8")
 ROW = re.compile(r"^\| `([^`]+)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", re.M)
 ENTRIES = {m[0]: m for m in ROW.findall(DOC)}
-GENERATED = (export_kit.MANIFEST, export_kit.BASELINE, export_kit.REVIEWED)  # written by the export
 
 
 def kit_files() -> set[str]:
-    """The kit's files as its repository holds them, from either layout."""
-    if (KIT / "packaging").is_dir():  # where the kit is developed: apply the export's rules
-        files = set(GENERATED)
-        for path in KIT.rglob("*"):
-            rel = path.relative_to(KIT).as_posix()
-            if not path.is_file() or rel.startswith(("reports/", ".git/")) or "__pycache__" in rel:
-                continue
-            if rel in export_kit.PACKAGING:
-                files.add(export_kit.PACKAGING[rel])
-            elif not any(fnmatch.fnmatch(rel, pattern) for pattern in export_kit.EXCLUDED):
-                files.add(rel)
-        return files
+    """Every file of the kit's working tree, leaving out git's own data, reports and caches."""
     return {p.relative_to(KIT).as_posix() for p in KIT.rglob("*") if p.is_file()
             and not p.relative_to(KIT).as_posix().startswith((".git/", "reports/")) and "__pycache__" not in p.parts}
 
@@ -57,11 +43,8 @@ class InventoryTests(unittest.TestCase):
         files = kit_files()
         unlisted = sorted(f for f in files if not any(covers(e, f) for e in ENTRIES))
         self.assertEqual(unlisted, [], "add these to docs/INVENTORY.md, with what they are for")
-        # The vendored GitLab rules are added by tools/vendor_sast_rules.py from a GitLab clone; a
-        # working copy made without them (the kit's own sandbox) has no files there, the kit always does.
-        if not (KIT / "rules" / "sast" / "gitlab").is_dir():
-            self.assertFalse((KIT / "EXPORT.json").is_file(), "an exported kit must ship the vendored rules")
-            files = files | {"rules/sast/gitlab/LICENSE"}
+        # The vendored GitLab rules (tools/vendor_sast_rules.py) always ship with the kit.
+        self.assertIn("rules/sast/gitlab/LICENSE", files)
         empty = sorted(e for e in ENTRIES if not any(covers(e, f) for f in files))
         self.assertEqual(empty, [], "these inventory entries name nothing in the kit")
 
@@ -133,10 +116,11 @@ class ExampleTemplatesTests(unittest.TestCase):
         for key in ("gateway_config", "guard_config", "gateway_url"):
             self.assertTrue(data.get(key), key)
 
-    def test_the_reviewed_artifacts_template_is_the_one_the_export_writes(self) -> None:
-        data = json.loads((KIT / "examples" / "dot-aisec" / "reviewed_artifacts.json").read_text(encoding="utf-8"))
-        self.assertEqual(data["description"], export_kit.REVIEWED_DESCRIPTION)
-        self.assertIsInstance(data["artifacts"], list)
+    def test_the_reviewed_artifacts_template_describes_the_kit_own_file(self) -> None:
+        template = json.loads((KIT / "examples" / "dot-aisec" / "reviewed_artifacts.json").read_text(encoding="utf-8"))
+        own = json.loads((KIT / ".aisec" / "reviewed_artifacts.json").read_text(encoding="utf-8"))
+        self.assertEqual(template["description"], own["description"])
+        self.assertIsInstance(template["artifacts"], list)
 
 
 if __name__ == "__main__":

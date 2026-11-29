@@ -41,7 +41,7 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 | `config/aisec.config.json` | Default steps. Copy to `<repo>/.aisec/aisec.config.json` to customise. |
 | `policy/ai-security-gates.v2.json` | Default gates. Copy to `<repo>/.aisec/policy.json` to add exclusions or thresholds. |
 | `tools/bootstrap.py` | One-time setup: Python 3.12 environment from the hash-locked requirements, pinned binaries, pre-commit hook, doctor. |
-| `adapters/github/` | The reusable GitHub Actions workflow (exported as `.github/workflows/aisec-kit.yml`). Other CI systems run `aisec.py` directly. |
+| `.github/workflows/aisec-kit.yml` | The reusable GitHub Actions workflow a client calls with `uses:`. Other CI systems run `aisec.py` directly. |
 | `examples/dot-aisec/` | Starter `.aisec/` directory for a repository under test. |
 
 ## Gates

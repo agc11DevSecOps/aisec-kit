@@ -15,7 +15,6 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `SECURITY.md` | How to report a vulnerability (GitHub only) | Reporters | `test_packaging.py` |
 | `CONTRIBUTING.md` | Rules for a change: DCO, tests, SPDX header, pins, keeping ARCHITECTURE and this file true | Contributors | `test_packaging.py` |
 | `CHANGELOG.md` | Changes by version | Users upgrading | Review |
-| `EXPORT.json` | Which lab commit this tree came from, with a hash per file | `tools/export_kit.py --verify` | `test_export_kit.py` |
 | `.gitignore` | Keeps reports, caches and environments out of git | git | Review |
 | `.secrets.baseline` | Audited detect-secrets results for the kit's own files (G1 on itself) | G1 | The kit's gates on itself in CI |
 | `requirements-tools.txt` | Input for the tool lock (zizmor, detect-secrets, Bandit, pip-audit, PyYAML) | Whoever regenerates the lock | `test_sast_rules.py` |
@@ -127,7 +126,6 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `tools/pre_commit.py` | The pre-commit hook: doctor, kit tests, PR gates | git | `test_setup.py` |
 | `tools/install_binary.py` | Installs a pinned binary after checking its SHA-256 | `bootstrap.py`, CI | `test_install_binary.py` |
 | `tools/eval_runner.sh` | Registers a self-hosted runner for one evaluation job, then removes it | Operators | Review; proven on the reference runner |
-| `tools/export_kit.py` | Exports the kit from the lab repository and verifies the tree against git | Maintainers | `test_export_kit.py` |
 | `tools/spdx_headers.py` | Checks and adds the SPDX copyright and license header to the kit's own files | Contributors | `test_packaging.py` |
 | `tools/vendor_sast_rules.py` | Copies GitLab's MIT rules into `rules/sast/gitlab/` with their hashes | Maintainers | `test_sast_rules.py` |
 

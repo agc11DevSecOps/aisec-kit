@@ -10,10 +10,7 @@ from pathlib import Path
 import yaml
 
 KIT = Path(__file__).resolve().parents[1]
-# adapters/github/ where the kit is developed; .github/workflows/ once exported (tools/export_kit.py)
-WORKFLOW = KIT / "adapters" / "github" / "ai-secure-pipeline.yml"
-if not WORKFLOW.is_file():
-    WORKFLOW = KIT / ".github" / "workflows" / "aisec-kit.yml"
+WORKFLOW = KIT / ".github" / "workflows" / "aisec-kit.yml"
 
 
 class ReusableWorkflowTests(unittest.TestCase):
