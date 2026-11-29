@@ -83,7 +83,7 @@ def _container_findings(args: list[str], where: str) -> list[dict]:
     if images and not any("@sha256:" in image for image in images):
         findings.append(_finding("image-not-pinned-by-digest", "MEDIUM", where,
                                  "container image referenced by tag, not digest"))
-    if "--privileged" in args or any(a.startswith("--network=host") or a == "host" for a in args):
+    if "--privileged" in args or any(a.startswith(("--network=host", "--net=host")) or a == "host" for a in args):
         findings.append(_finding("privileged-container", "HIGH", where, "container runs privileged or on host network"))
     return findings
 
