@@ -234,15 +234,49 @@ class McpGuardTests(Repo):
         self.write(".mcp.json", self.CONFIG)
         self.assertNotIn("abc123realtoken", json.dumps(mcp_guard.scan(self.root, None)))
 
-    def test_a_privileged_or_host_network_container_is_flagged_in_every_spelling(self) -> None:
-        pinned = "ghcr.io/acme/mcp@sha256:" + "a" * 64
-        for flags in (["--privileged"], ["--network=host"], ["--network", "host"], ["--net=host"], ["--net", "host"]):
-            with self.subTest(flags):
-                rules = {f["rule"] for f in mcp_guard.check_server("box", {"command": "docker", "args": ["run", *flags, pinned]},
-                                                                   "w", None)}
-                self.assertEqual(rules, {"privileged-container"})
-        isolated = mcp_guard.check_server("box", {"command": "docker", "args": ["run", "--network=none", pinned]}, "w", None)
-        self.assertEqual(isolated, [])
+    PINNED = "ghcr.io/acme/mcp@sha256:" + "a" * 64
+
+    def isolation_rules(self, *options: str, after: tuple[str, ...] = ()) -> set[str]:
+        entry = {"command": "docker", "args": ["run", "--rm", "-i", *options, self.PINNED, *after]}
+        return {f["rule"] for f in mcp_guard.check_server("box", entry, "w", None)}
+
+    def test_every_way_of_undoing_container_isolation_is_flagged_in_every_spelling(self) -> None:
+        cases = {
+            "privileged-container": [
+                ["--privileged"], ["--cap-add=SYS_ADMIN"], ["--cap-add", "sys_admin"], ["--cap-add=CAP_SYS_PTRACE"],
+                ["--cap-add", "ALL"], ["--security-opt", "seccomp=unconfined"], ["--security-opt=apparmor:unconfined"],
+                ["--security-opt", "label=disable"]],
+            "host-namespace-container": [
+                ["--network=host"], ["--network", "host"], ["--net=host"], ["--net", "host"], ["--pid=host"],
+                ["--pid", "host"], ["--ipc=host"], ["--uts", "host"], ["--userns=host"]],
+            "container-runtime-socket-mounted": [
+                ["-v", "/var/run/docker.sock:/var/run/docker.sock"], ["-v/var/run/docker.sock:/var/run/docker.sock"],
+                ["--volume=/run/podman/podman.sock:/run/podman/podman.sock:ro"],
+                ["--mount", "type=bind,source=/run/containerd/containerd.sock,target=/c.sock"]],
+            "container-host-path-mounted": [
+                ["-v", "/:/host"], ["-v", "/etc:/host-etc:ro"], ["-v", "/root/.ssh:/keys"], ["--volume", "/proc:/hp"],
+                ["--mount", "type=bind,src=/var/lib/docker,dst=/d"]],
+        }
+        for rule, spellings in cases.items():
+            for options in spellings:
+                with self.subTest(options):
+                    self.assertEqual(self.isolation_rules(*options), {rule})
+
+    def test_ordinary_container_options_are_not_flagged(self) -> None:
+        for options in (["--network=none"], ["--network", "bridge"], ["--cap-add=NET_BIND_SERVICE"], ["--cap-drop=ALL"],
+                        ["--security-opt", "no-new-privileges"], ["-v", "/home/dev/project:/work"], ["-v", "data:/data"],
+                        ["-v", "/etcetera:/x"], ["--mount", "type=volume,source=/etc,target=/x"], ["-e", "MODE=host"],
+                        ["--read-only"], ["--user", "1000:1000"]):
+            with self.subTest(options):
+                self.assertEqual(self.isolation_rules(*options), set())
+
+    def test_arguments_after_the_image_belong_to_the_server_not_to_docker(self) -> None:
+        self.assertEqual(self.isolation_rules(after=("--network=host", "--privileged")), set())
+        self.assertEqual(self.isolation_rules("--name", "srv", "--network", "host"), {"host-namespace-container"})
+
+    def test_each_kind_of_risk_is_its_own_rule_so_one_accepted_risk_hides_no_other(self) -> None:
+        rules = self.isolation_rules("-v", "/var/run/docker.sock:/var/run/docker.sock", "--privileged", "--pid=host")
+        self.assertEqual(rules, {"container-runtime-socket-mounted", "privileged-container", "host-namespace-container"})
 
 
 class BanditTrackedTests(Repo):

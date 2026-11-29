@@ -4,9 +4,11 @@
 
 An MCP server entry is an instruction to run a program or call a URL with the
 agent's authority. This producer reads the configuration as data and reports
-entries that can change after review (unpinned packages, mutable images), leak
-credentials (inline secrets, plain HTTP) or were never reviewed (not in the
-allow-list, or changed since their hash was pinned). It never starts a server.
+entries that can change after review (unpinned packages, mutable images), undo a
+container's isolation (privileged, host namespaces, kernel capabilities, the
+container runtime's socket or host system paths mounted), leak credentials (inline
+secrets, plain HTTP) or were never reviewed (not in the allow-list, or changed since
+their hash was pinned). It never starts a server.
 
 Output contract: {"producer": "mcp-guard", "findings": [...]}
 """
@@ -60,7 +62,7 @@ def _package_args(args: list[str]) -> list[str]:
 
 def _launcher_findings(launcher: str, args: list[str], where: str) -> list[dict]:
     """What the launcher command allows to change after review: an npm or Python package without an
-    exact version, a container image by tag instead of digest, or a privileged container."""
+    exact version, a container image by tag instead of digest, or a container whose isolation is undone."""
     if launcher in ("npx", "bunx", "pnpm", "yarn"):
         packages = _package_args(args)[:1]
         if not packages or not EXACT_NPM.match(packages[0]):
@@ -76,16 +78,109 @@ def _launcher_findings(launcher: str, args: list[str], where: str) -> list[dict]
     return []
 
 
+# `docker run` / `podman run` options that take a value as the next argument when written without "=".
+# Knowing them is what tells an option's value apart from the image name, after which every argument
+# belongs to the server's own command and cannot change the container's isolation.
+RUN_VALUE_OPTIONS = frozenset({
+    "-a", "--attach", "--add-host", "--annotation", "--blkio-weight", "--cap-add", "--cap-drop", "--cgroup-parent",
+    "--cgroupns", "--cidfile", "--cpu-period", "--cpu-quota", "--cpu-shares", "-c", "--cpus", "--cpuset-cpus",
+    "--cpuset-mems", "--detach-keys", "--device", "--device-cgroup-rule", "--dns", "--dns-option", "--dns-search",
+    "--domainname", "-e", "--env", "--env-file", "--entrypoint", "--expose", "--gpus", "--group-add",
+    "--health-cmd", "--health-interval", "--health-retries", "--health-start-period", "--health-timeout",
+    "-h", "--hostname", "--ip", "--ip6", "--ipc", "--isolation", "-l", "--label", "--label-file", "--link",
+    "--log-driver", "--log-opt", "--mac-address", "-m", "--memory", "--memory-reservation", "--memory-swap",
+    "--mount", "--name", "--net", "--network", "--network-alias", "--pid", "--pids-limit", "--platform",
+    "-p", "--publish", "--pull", "--restart", "--runtime", "--security-opt", "--shm-size", "--stop-signal",
+    "--stop-timeout", "--storage-opt", "--sysctl", "--tmpfs", "-u", "--user", "--ulimit", "--userns", "--uts",
+    "-v", "--volume", "--volumes-from", "-w", "--workdir",
+})
+HOST_NAMESPACE_OPTIONS = ("--network", "--net", "--pid", "--ipc", "--uts", "--userns")
+# Capabilities that let a process in the container reach the host kernel, its devices or other processes.
+ESCAPE_CAPABILITIES = frozenset({"ALL", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "DAC_READ_SEARCH", "BPF"})
+RUNTIME_SOCKETS = ("docker.sock", "podman.sock", "containerd.sock", "crio.sock")
+# Host paths whose mount hands the container the host: the root itself, or anything under these.
+HOST_SYSTEM_PATHS = ("/etc", "/root", "/proc", "/sys", "/boot", "/dev", "/run", "/var/run", "/var/lib/docker")
+
+
+def _run_options(args: list[str]) -> list[tuple[str, str]]:
+    """The (option, value) pairs of a `run` command, up to the image; ("", "") when there is no `run`.
+
+    Accepts --opt=value, --opt value, -v value and -vvalue. A flag without a value gets "". Everything
+    after the image is the server's own command line, not a container option.
+    """
+    if "run" not in args:
+        return []
+    options, index = [], args.index("run") + 1
+    while index < len(args):
+        arg = args[index]
+        if not arg.startswith("-"):
+            break  # the image
+        name, sep, value = arg.partition("=")
+        if not arg.startswith("--") and len(arg) > 2 and arg[:2] in RUN_VALUE_OPTIONS:
+            name, sep, value = arg[:2], "=", arg[2:]  # -v/src:/dst, the value attached to a short option
+        if not sep and name in RUN_VALUE_OPTIONS and index + 1 < len(args):
+            value, index = args[index + 1], index + 1
+        options.append((name, value))
+        index += 1
+    return options
+
+
+def _mount_source(name: str, value: str) -> str | None:
+    """The host side of a bind mount (-v src:dst[:opts], --mount type=bind,source=src,...), or None."""
+    if name in ("-v", "--volume"):
+        source = value.split(":", 1)[0]
+        return source if source.startswith("/") else None  # a named volume is not a host path
+    if name == "--mount":
+        fields = dict(part.partition("=")[::2] for part in value.split(","))
+        if fields.get("type", "volume") == "bind":
+            return fields.get("source") or fields.get("src")
+    return None
+
+
+def _is_host_system_path(source: str) -> bool:
+    """The host's root, or a path at or under one of HOST_SYSTEM_PATHS (/etc, not /etcetera)."""
+    path = source.rstrip("/")
+    return path == "" or any(path == root or path.startswith(root + "/") for root in HOST_SYSTEM_PATHS)
+
+
+def _isolation_findings(options: list[tuple[str, str]], where: str) -> list[dict]:
+    """Options that undo the container's isolation, one rule per kind of risk so that accepting one
+    (a server that must manage Docker) never hides another (a later --privileged)."""
+    findings = []
+    for name, value in options:
+        shown = f"{name}={value}" if value else name
+        if name == "--privileged":
+            findings.append(_finding("privileged-container", "HIGH", where, "container runs privileged (--privileged)"))
+        elif name == "--cap-add" and value.upper().removeprefix("CAP_") in ESCAPE_CAPABILITIES:
+            findings.append(_finding("privileged-container", "HIGH", where,
+                                     f"container gets a capability that reaches the host ({shown})"))
+        elif name == "--security-opt" and value.replace(":", "=") in (
+                "seccomp=unconfined", "apparmor=unconfined", "label=disable", "systempaths=unconfined"):
+            findings.append(_finding("privileged-container", "HIGH", where,
+                                     f"container runs without a kernel protection ({shown})"))
+        elif name in HOST_NAMESPACE_OPTIONS and value == "host":
+            findings.append(_finding("host-namespace-container", "HIGH", where,
+                                     f"container shares a host namespace ({shown})"))
+        source = _mount_source(name, value)
+        if source and Path(source).name in RUNTIME_SOCKETS:
+            findings.append(_finding("container-runtime-socket-mounted", "HIGH", where,
+                                     f"container gets the host's container runtime socket ({source}): it can start "
+                                     "a privileged container and so control the host"))
+        elif source and _is_host_system_path(source):
+            findings.append(_finding("container-host-path-mounted", "HIGH", where,
+                                     f"container mounts a host system path ({source})"))
+    return findings
+
+
 def _container_findings(args: list[str], where: str) -> list[dict]:
-    """A container image referenced by tag, and a container that runs privileged or on the host network."""
+    """A container image referenced by tag instead of digest, and every `run` option that undoes the
+    container's isolation (_isolation_findings)."""
     findings = []
     images = [a for a in args if "/" in a or ":" in a and not a.startswith("-") and "=" not in a]
     if images and not any("@sha256:" in image for image in images):
         findings.append(_finding("image-not-pinned-by-digest", "MEDIUM", where,
                                  "container image referenced by tag, not digest"))
-    if "--privileged" in args or any(a.startswith(("--network=host", "--net=host")) or a == "host" for a in args):
-        findings.append(_finding("privileged-container", "HIGH", where, "container runs privileged or on host network"))
-    return findings
+    return findings + _isolation_findings(_run_options(args), where)
 
 
 def _secret_findings(entry: dict, where: str) -> list[dict]:
