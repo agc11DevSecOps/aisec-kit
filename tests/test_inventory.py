@@ -12,6 +12,7 @@ import fnmatch
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,7 +28,14 @@ ENTRIES = {m[0]: m for m in ROW.findall(DOC)}
 
 
 def kit_files() -> set[str]:
-    """Every file of the kit's working tree, leaving out git's own data, reports and caches."""
+    """Every file a commit of the kit would hold: tracked files and new ones that .gitignore does not exclude.
+
+    Outside a git checkout, every file of the tree except git's data, reports and caches.
+    """
+    listed = subprocess.run(["git", "-C", str(KIT), "ls-files", "--cached", "--others", "--exclude-standard"],
+                            capture_output=True, text=True, check=False)
+    if listed.returncode == 0:
+        return {rel for rel in listed.stdout.splitlines() if (KIT / rel).is_file()}
     return {p.relative_to(KIT).as_posix() for p in KIT.rglob("*") if p.is_file()
             and not p.relative_to(KIT).as_posix().startswith((".git/", "reports/")) and "__pycache__" not in p.parts}
 
