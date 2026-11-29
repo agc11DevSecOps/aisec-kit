@@ -46,10 +46,12 @@ ALLOWED_SECRET_ENV = {"AISEC_API_KEY"}  # only for steps that declare `needs_api
 
 
 class ConfigError(ValueError):
-    pass
+    """A config, variable or profile declaration that cannot be used: the run stops before any step (exit 2)."""
 
 
 def load_config(path: Path) -> dict:
+    """Read the steps config and refuse a step without id, stage, argv or evidence, with an unknown
+    stage, a duplicate id, or an argv that is not a list of strings (steps never run through a shell)."""
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -72,6 +74,8 @@ def load_config(path: Path) -> dict:
 
 
 def substitute(value: str, variables: dict[str, str]) -> str:
+    """Replace {name} placeholders with their variables. A core placeholder left unresolved
+    ({root}, {kit}, {evidence_dir}, {python}) is a config error, never a literal path."""
     for key, replacement in variables.items():
         value = value.replace("{" + key + "}", replacement)
     if "{" in value and "}" in value and any(f"{{{k}}}" in value for k in ("root", "kit", "evidence_dir", "python")):
@@ -152,6 +156,7 @@ def environment_row(lock: Path) -> tuple[str, str, str]:
 
 
 def _tool_row(tool: str) -> tuple[str, str, str]:
+    """Doctor row for one tool: where it is, or the command that installs it."""
     found = shutil.which(tool)
     if found:
         return (f"{tool} ({found})", "ok", "")
@@ -163,6 +168,8 @@ def _tool_row(tool: str) -> tuple[str, str, str]:
 
 
 def select_steps(config: dict, stage: str, profiles: set[str], root: Path, variables: dict[str, str]) -> list[dict]:
+    """The stage's steps for the declared profiles, each marked `_skip` with the reason it cannot run
+    here (no file it applies to, or a required variable not set), or None."""
     selected = []
     for step in config["steps"]:
         if step["stage"] != stage:
@@ -180,6 +187,9 @@ def select_steps(config: dict, stage: str, profiles: set[str], root: Path, varia
 
 
 def scrubbed_env(needs_api_key: bool) -> dict[str, str]:
+    """This process's environment without anything that looks like a credential (TOKEN, SECRET,
+    PASSWORD, CREDENTIAL, PRIVATE_KEY, *_KEY). Only a step that declares `needs_api_key` keeps
+    AISEC_API_KEY: scanners never see the CI's secrets."""
     env = {}
     for key, value in os.environ.items():
         sensitive = any(marker in key.upper() for marker in SCRUBBED_ENV_MARKERS) or key.upper().endswith("_KEY")
@@ -190,6 +200,7 @@ def scrubbed_env(needs_api_key: bool) -> dict[str, str]:
 
 
 def tool_version(argv: list[str] | None, env: dict[str, str]) -> str | None:
+    """The version line a tool prints, for the report; None when it is missing or does not answer."""
     if not argv or shutil.which(argv[0]) is None:
         return None
     try:
@@ -232,22 +243,16 @@ def run_bounded(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
-def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
-    record = {"id": step["id"], "tool": step.get("tool", step["argv"][0]), "evidence": step["evidence"]}
-    if step["_skip"]:
-        return {**record, "status": "skipped", "detail": step["_skip"]}
-    argv = [substitute(a, variables) for a in step["argv"]]
-    evidence = root / substitute(step["evidence"], variables)
-    evidence.parent.mkdir(parents=True, exist_ok=True)
-    if evidence.exists() and not step.get("static_evidence"):
-        evidence.unlink()  # never let a stale file from an earlier run pass as fresh evidence
-    if shutil.which(argv[0]) is None:
-        return {**record, "status": "tool_missing", "detail": f"{argv[0]} is not installed"}
-    env = scrubbed_env(bool(step.get("needs_api_key")))
-    env.update({key: substitute(value, variables) for key, value in step.get("env", {}).items()})
-    started = time.time()
+def _attempt(step: dict, argv: list[str], root: Path, env: dict[str, str], evidence: Path,
+             started: float, record: dict) -> subprocess.CompletedProcess | dict:
+    """Run the step's tool, with the retries a network step is allowed.
+
+    Returns the last completed process, or the record of a step that timed out on every
+    attempt or could not start. A retry first removes what the failed attempt wrote.
+    """
     timeout = int(step.get("timeout_seconds", 900))
     attempts = 1 + int(step.get("retries", 0))
+    allowed = step.get("ok_exit_codes")
     for attempt in range(1, attempts + 1):
         if attempt > 1 and evidence.exists():
             evidence.unlink()  # the retry's own result, or none
@@ -262,10 +267,41 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
             return {**record, "status": "timeout", "seconds": round(time.time() - started, 1), "detail": detail}
         except OSError as error:
             return {**record, "status": "failed_to_start", "detail": str(error)[:200]}
-        allowed = step.get("ok_exit_codes")
         if allowed is None or completed.returncode in allowed or attempt == attempts or not step.get("network"):
             break
         # A network step that errored (service unreachable, rate limit): one more try.
+    return completed
+
+
+def _last_stderr_lines(completed: subprocess.CompletedProcess) -> str:
+    """The tool's last two stderr lines, which usually say why it failed."""
+    return " | ".join(completed.stderr.strip().splitlines()[-2:])[:300]
+
+
+def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
+    """Run one evidence-producing step and return its record for the report.
+
+    The evidence file is always this run's own: a stale one is removed first (unless the
+    step declares `static_evidence`), and a tool that fails outside `ok_exit_codes` leaves no
+    evidence behind, so the gate fails closed instead of reading an empty report as clean.
+    Statuses: skipped, tool_missing, timeout, failed_to_start, tool_error, ran.
+    """
+    record = {"id": step["id"], "tool": step.get("tool", step["argv"][0]), "evidence": step["evidence"]}
+    if step["_skip"]:
+        return {**record, "status": "skipped", "detail": step["_skip"]}
+    argv = [substitute(a, variables) for a in step["argv"]]
+    evidence = root / substitute(step["evidence"], variables)
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    if evidence.exists() and not step.get("static_evidence"):
+        evidence.unlink()  # never let a stale file from an earlier run pass as fresh evidence
+    if shutil.which(argv[0]) is None:
+        return {**record, "status": "tool_missing", "detail": f"{argv[0]} is not installed"}
+    env = scrubbed_env(bool(step.get("needs_api_key")))
+    env.update({key: substitute(value, variables) for key, value in step.get("env", {}).items()})
+    started = time.time()
+    completed = _attempt(step, argv, root, env, evidence, started, record)
+    if isinstance(completed, dict):
+        return completed
     allowed = step.get("ok_exit_codes")
     if allowed is not None and completed.returncode not in allowed:
         # The tool failed (network, crash, bad input). Some scanners still write a valid,
@@ -273,27 +309,32 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
         # read as "no findings". Discard it so the gate fails closed on missing evidence.
         if evidence.exists():
             evidence.unlink()
-        detail = " | ".join(completed.stderr.strip().splitlines()[-2:])[:300]
         return {**record, "status": "tool_error", "exit_status": completed.returncode,
-                "seconds": round(time.time() - started, 1), "detail": detail}
+                "seconds": round(time.time() - started, 1), "detail": _last_stderr_lines(completed)}
     if step.get("capture_stdout"):
         evidence.write_text(completed.stdout, encoding="utf-8")
-    record.update({
-        "status": "ran",
-        "exit_status": completed.returncode,  # informational: scanners exit non-zero when they find issues
-        "seconds": round(time.time() - started, 1),
-        "tool_version": tool_version([substitute(a, variables) for a in step["version_argv"]], env)
-        if step.get("version_argv") else None,
-        "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest() if evidence.is_file() else None,
-    })
+    version_argv = [substitute(a, variables) for a in step["version_argv"]] if step.get("version_argv") else None
+    return _ran_record(record, completed, evidence, started, tool_version(version_argv, env))
+
+
+def _ran_record(record: dict, completed: subprocess.CompletedProcess, evidence: Path, started: float,
+                version: str | None) -> dict:
+    """The record of a step that ran: exit status, time, tool version and the evidence's hash.
+
+    The exit status is informational (scanners exit non-zero when they find issues). When the
+    tool left no usable evidence, its last stderr lines say why; the gate fails closed on it.
+    """
+    record = {**record, "status": "ran", "exit_status": completed.returncode,
+              "seconds": round(time.time() - started, 1), "tool_version": version,
+              "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest() if evidence.is_file() else None}
     empty = not evidence.is_file() or evidence.stat().st_size == 0
     if empty and completed.stderr.strip():
-        # Why there is no usable evidence; the gate will fail closed on it.
-        record["detail"] = " | ".join(completed.stderr.strip().splitlines()[-2:])[:300]
+        record["detail"] = _last_stderr_lines(completed)
     return record
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
+    """The command line: plan, run, evaluate or doctor, for one stage of one repository."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["plan", "run", "evaluate", "doctor"])
     parser.add_argument("--stage", choices=STAGES, help="required except for doctor (default pr)")
@@ -309,6 +350,108 @@ def main(argv: list[str] | None = None) -> int:
                         help="stop at the first step whose enforced gate already blocks (default: on for the stages "
                              "in the config's fail_fast_stages, supply_chain and evaluation; off for pr, which reports "
                              "everything at once)")
+    return parser
+
+
+def _variables(config: dict, root: Path, local: Path, overrides: list[str]) -> dict[str, str]:
+    """Config variables, then the repository's .aisec/vars.json, then --var KEY=VALUE, each overriding the last."""
+    variables = {**{k: str(v) for k, v in config.get("vars", {}).items()},
+                 "root": str(root), "kit": str(KIT), "python": sys.executable,
+                 "evidence_dir": config.get("evidence_dir", "reports/aisec")}
+    overlay = local / "vars.json"  # per-repository variables without copying the whole config
+    if overlay.is_file():
+        variables.update({k: str(v) for k, v in json.loads(overlay.read_text(encoding="utf-8")).items()})
+    for item in overrides:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ConfigError(f"--var needs KEY=VALUE, got {item!r}")
+        variables[key] = value
+    return variables
+
+
+def _profiles(option: str | None, local: Path, config: dict) -> set[str]:
+    """The declared system profiles: --profiles, else .aisec/profiles.json, else the config's.
+
+    No profile declared means only the universal gates run; profile gates are opt-in.
+    """
+    if option:
+        return {p.strip() for p in option.split(",") if p.strip()}
+    if (local / "profiles.json").is_file():
+        declared = json.loads((local / "profiles.json").read_text(encoding="utf-8")).get("profiles")
+        if not isinstance(declared, list) or not all(isinstance(p, str) for p in declared):
+            raise ConfigError(".aisec/profiles.json needs {\"profiles\": [\"llm-app\", ...]}")
+        unknown = set(declared) - KNOWN_PROFILES
+        if unknown:
+            raise ConfigError(f".aisec/profiles.json: unknown profiles {sorted(unknown)}")
+        return set(declared)
+    return set(config.get("profiles") or [])
+
+
+def _print_doctor(steps: list[dict], variables: dict[str, str], stage: str) -> int:
+    """`doctor`: one line per check with its fix; 1 when something the stage needs is missing."""
+    rows = doctor(steps, variables)
+    for check, status, fix in rows:
+        print(f"[{status:<7}] {check}" + (f"\n          fix: {fix}" if fix else ""))
+    bad = [r for r in rows if r[1] == "missing"]
+    print(f"aisec doctor: stage {stage}: " + (f"{len(bad)} missing; the gates would fail closed on them"
+                                              if bad else "ready"))
+    return 1 if bad else 0
+
+
+def _print_plan(steps: list[dict], variables: dict[str, str]) -> int:
+    """`plan`: each step, whether it would run, and its command line."""
+    for step in steps:
+        state = f"skip ({step['_skip']})" if step["_skip"] else "run"
+        print(f"{step['id']:<24} {state:<34} {' '.join(substitute(a, variables) for a in step['argv'])[:110]}")
+    return 0
+
+
+def _run_steps(steps: list[dict], root: Path, variables: dict[str, str], fail_fast: bool,
+               gate_args: tuple) -> tuple[list[dict], str | None]:
+    """Run the steps in order and return their records, and why the run stopped early (or None).
+
+    With fail_fast, once a step's enforced gate already blocks, the remaining steps are
+    recorded as not_run instead of spending minutes on a result that is already decided.
+    """
+    records, stopped = [], None
+    for step in steps:
+        if stopped:
+            records.append({"id": step["id"], "stage": step["stage"], "status": "not_run",
+                            "detail": f"stopped early: {stopped}"})
+            print(f"[{'not_run':<12}] {step['id']} - stopped early: {stopped}", file=sys.stderr)
+            continue
+        record = run_step(step, root, variables)
+        records.append(record)
+        print(f"[{record['status']:<12}] {record['id']}"
+              + (f" - {record['detail']}" if record.get("detail") else ""), file=sys.stderr)
+        if fail_fast and not step["_skip"]:
+            blocking = blocking_gates_of(step, *gate_args, variables)
+            if blocking:
+                stopped = f"{', '.join(blocking)} already blocks after {step['id']}"
+    return records, stopped
+
+
+def _gate_results(policy: dict, explicit_policy: bool, policy_path: Path, root: Path, exceptions: list[dict],
+                  stage: str, today: dt.date, profiles: set[str]) -> list:
+    """The verdict on every gate of the stage, plus gates a repository copy of the policy dropped
+    and gates a policy switched off (shown as accepted risks)."""
+    results = gate_engine.evaluate(policy, root, exceptions, stage, today, profiles)
+    kit_policy = gate_engine.load_policy(DEFAULT_POLICY)
+    if not explicit_policy and policy_path.resolve() != DEFAULT_POLICY.resolve():
+        # The repository's own copy (.aisec/policy.json) must not silently drop gates added to the kit
+        # later. An explicit --policy is the operator's choice and is taken as given.
+        results += gate_engine.gates_missing_from(policy, kit_policy, stage, profiles, today)
+    return results + gate_engine.accepted_risks(policy, kit_policy, stage, profiles, today)
+
+
+def _repository_file_or(own: Path, kit_default: Path) -> Path:
+    """The repository's own copy in .aisec/ when it has one, otherwise the kit's file."""
+    return own if own.is_file() else kit_default
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line entry point: 0 when no enforced gate blocks, 1 when one does, 2 on a configuration error."""
+    parser = _parser()
     args = parser.parse_args(argv)
     if args.stage is None:
         if args.command != "doctor":
@@ -318,38 +461,14 @@ def main(argv: list[str] | None = None) -> int:
 
     root = args.root.resolve()
     local = root / ".aisec"
-    config_path = args.config or (local / "aisec.config.json" if (local / "aisec.config.json").is_file() else DEFAULT_CONFIG)
-    policy_path = args.policy or (local / "policy.json" if (local / "policy.json").is_file() else DEFAULT_POLICY)
-    exceptions_path = args.exceptions or local / "exceptions.json"
+    config_path = args.config or _repository_file_or(local / "aisec.config.json", DEFAULT_CONFIG)
+    policy_path = args.policy or _repository_file_or(local / "policy.json", DEFAULT_POLICY)
     try:
         config = load_config(config_path)
         policy = gate_engine.load_policy(policy_path)
-        exceptions = gate_engine.load_exceptions(exceptions_path)
-        variables = {**{k: str(v) for k, v in config.get("vars", {}).items()},
-                     "root": str(root), "kit": str(KIT), "python": sys.executable,
-                     "evidence_dir": config.get("evidence_dir", "reports/aisec")}
-        overlay = local / "vars.json"  # per-repository variables without copying the whole config
-        if overlay.is_file():
-            variables.update({k: str(v) for k, v in json.loads(overlay.read_text(encoding="utf-8")).items()})
-        for item in args.var:
-            key, sep, value = item.partition("=")
-            if not sep:
-                raise ConfigError(f"--var needs KEY=VALUE, got {item!r}")
-            variables[key] = value
-        # No profile declared means only the universal gates run; profile gates are opt-in.
-        # Precedence: --profiles, then .aisec/profiles.json (declared once per repository), then the config.
-        if args.profiles:
-            profiles = {p.strip() for p in args.profiles.split(",") if p.strip()}
-        elif (local / "profiles.json").is_file():
-            declared = json.loads((local / "profiles.json").read_text(encoding="utf-8")).get("profiles")
-            if not isinstance(declared, list) or not all(isinstance(p, str) for p in declared):
-                raise ConfigError(".aisec/profiles.json needs {\"profiles\": [\"llm-app\", ...]}")
-            unknown = set(declared) - KNOWN_PROFILES
-            if unknown:
-                raise ConfigError(f".aisec/profiles.json: unknown profiles {sorted(unknown)}")
-            profiles = set(declared)
-        else:
-            profiles = set(config.get("profiles") or [])
+        exceptions = gate_engine.load_exceptions(args.exceptions or local / "exceptions.json")
+        variables = _variables(config, root, local, args.var)
+        profiles = _profiles(args.profiles, local, config)
         today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
         steps = select_steps(config, args.stage, profiles, root, variables)
     except (ConfigError, gate_engine.PolicyError, ValueError) as error:
@@ -357,52 +476,34 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.command == "doctor":
-        rows = doctor(steps, variables)
-        for check, status, fix in rows:
-            print(f"[{status:<7}] {check}" + (f"\n          fix: {fix}" if fix else ""))
-        bad = [r for r in rows if r[1] == "missing"]
-        print(f"aisec doctor: stage {args.stage}: " + (f"{len(bad)} missing; the gates would fail closed on them"
-                                                       if bad else "ready"))
-        return 1 if bad else 0
-
+        return _print_doctor(steps, variables, args.stage)
     if args.command == "plan":
-        for step in steps:
-            state = f"skip ({step['_skip']})" if step["_skip"] else "run"
-            print(f"{step['id']:<24} {state:<34} {' '.join(substitute(a, variables) for a in step['argv'])[:110]}")
-        return 0
+        return _print_plan(steps, variables)
 
     evidence_dir = root / variables["evidence_dir"]
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    records = []
-    stopped = None
-    fail_fast = args.fail_fast if args.fail_fast is not None else args.stage in config.get("fail_fast_stages", [])
+    records, stopped = [], None
     if args.command == "run":
-        for step in steps:
-            if stopped:
-                records.append({"id": step["id"], "stage": step["stage"], "status": "not_run",
-                                "detail": f"stopped early: {stopped}"})
-                print(f"[{'not_run':<12}] {step['id']} - stopped early: {stopped}", file=sys.stderr)
-                continue
-            record = run_step(step, root, variables)
-            records.append(record)
-            print(f"[{record['status']:<12}] {record['id']}"
-                  + (f" - {record['detail']}" if record.get("detail") else ""), file=sys.stderr)
-            if fail_fast and not step["_skip"]:
-                blocking = blocking_gates_of(step, policy, root, exceptions, args.stage, today, profiles, variables)
-                if blocking:
-                    stopped = f"{', '.join(blocking)} already blocks after {step['id']}"
+        fail_fast = args.fail_fast if args.fail_fast is not None else args.stage in config.get("fail_fast_stages", [])
+        records, stopped = _run_steps(steps, root, variables, fail_fast,
+                                      (policy, root, exceptions, args.stage, today, profiles))
+    results = _gate_results(policy, args.policy is not None, policy_path, root, exceptions, args.stage, today, profiles)
+    report = _report(args.stage, profiles, today, policy, policy_path, config_path, records, results)
+    (evidence_dir / f"report-{args.stage}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    summary = _summary(results, policy, records, stopped)
+    if args.summary:
+        with args.summary.open("a", encoding="utf-8") as handle:
+            handle.write(summary)
+    print(summary)
+    return 1 if report["blocked"] else 0
 
-    results = gate_engine.evaluate(policy, root, exceptions, args.stage, today, profiles)
-    if args.policy is None and policy_path.resolve() != DEFAULT_POLICY.resolve():
-        # The repository's own copy (.aisec/policy.json) must not silently drop gates added to the kit
-        # later. An explicit --policy is the operator's choice and is taken as given.
-        results += gate_engine.gates_missing_from(policy, gate_engine.load_policy(DEFAULT_POLICY),
-                                                  args.stage, profiles, today)
-    # Every gate a policy switches off is shown as an accepted risk, whichever policy is in use.
-    results += gate_engine.accepted_risks(policy, gate_engine.load_policy(DEFAULT_POLICY), args.stage, profiles, today)
-    report = {
+
+def _report(stage: str, profiles: set[str], today: dt.date, policy: dict, policy_path: Path, config_path: Path,
+            records: list[dict], results: list) -> dict:
+    """The JSON report kept as evidence: which policy and config (by hash), each step's record and each gate's verdict."""
+    return {
         "kit": "aisec-pipeline",
-        "stage": args.stage,
+        "stage": stage,
         "profiles": sorted(profiles),
         "evaluated_on": today.isoformat(),
         "policy_version": policy.get("policy_version"),
@@ -412,17 +513,17 @@ def main(argv: list[str] | None = None) -> int:
         "steps": records,
         "gates": [r.__dict__ for r in results],
     }
-    (evidence_dir / f"report-{args.stage}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def _summary(results: list, policy: dict, records: list[dict], stopped: str | None) -> str:
+    """The Markdown summary, with a note when fail fast left steps out (only then: a block on
+    the last step stops nothing)."""
     summary = gate_engine.render_markdown(results, str(policy.get("policy_version")))
     not_run = [r["id"] for r in records if r["status"] == "not_run"]
-    if not_run:  # only when something was actually left out: a block on the last step stops nothing
+    if not_run:
         summary += (f"\n**Stopped early (fail fast):** {stopped}; not run: {', '.join(not_run)}. "
                     "The stage is blocked either way; fix this first, then run it again.\n")
-    if args.summary:
-        with args.summary.open("a", encoding="utf-8") as handle:
-            handle.write(summary)
-    print(summary)
-    return 1 if report["blocked"] else 0
+    return summary
 
 
 if __name__ == "__main__":
