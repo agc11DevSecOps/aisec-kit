@@ -39,6 +39,7 @@ def canonical_hash(entry: dict) -> str:
 
 
 def _finding(rule: str, severity: str, location: str, title: str) -> dict:
+    """One finding in the evidence format the gate engine reads."""
     return {"rule": rule, "severity": severity, "location": location, "title": title}
 
 
@@ -57,52 +58,86 @@ def _package_args(args: list[str]) -> list[str]:
     return names
 
 
-def check_server(name: str, entry: dict, where: str, allowlist: dict | None) -> list[dict]:
-    findings = []
-    command = str(entry.get("command") or "")
-    args = [str(a) for a in entry.get("args") or []] if isinstance(entry.get("args"), list) else []
-    launcher = Path(command).name.lower()
-
+def _launcher_findings(launcher: str, args: list[str], where: str) -> list[dict]:
+    """What the launcher command allows to change after review: an npm or Python package without an
+    exact version, a container image by tag instead of digest, or a privileged container."""
     if launcher in ("npx", "bunx", "pnpm", "yarn"):
         packages = _package_args(args)[:1]
         if not packages or not EXACT_NPM.match(packages[0]):
-            findings.append(_finding("unpinned-package", "HIGH", where,
-                                     "npm package without an exact version: it can change after review"))
+            return [_finding("unpinned-package", "HIGH", where,
+                             "npm package without an exact version: it can change after review")]
     elif launcher in ("uvx", "pipx", "uv"):
         candidates = [a for a in args if "==" in a][:1] or _package_args(args)[:1]
         if not candidates or not EXACT_PY.match(candidates[0]):
-            findings.append(_finding("unpinned-package", "HIGH", where,
-                                     "Python package without an exact version: it can change after review"))
+            return [_finding("unpinned-package", "HIGH", where,
+                             "Python package without an exact version: it can change after review")]
     elif launcher in ("docker", "podman"):
-        images = [a for a in args if "/" in a or ":" in a and not a.startswith("-") and "=" not in a]
-        if images and not any("@sha256:" in image for image in images):
-            findings.append(_finding("image-not-pinned-by-digest", "MEDIUM", where,
-                                     "container image referenced by tag, not digest"))
-        if "--privileged" in args or any(a.startswith("--network=host") or a == "host" for a in args):
-            findings.append(_finding("privileged-container", "HIGH", where, "container runs privileged or on host network"))
+        return _container_findings(args, where)
+    return []
 
-    url = str(entry.get("url") or "")
-    if url.lower().startswith("http://") and not LOOPBACK.match(url):
-        findings.append(_finding("remote-server-without-tls", "HIGH", where, "remote MCP server over plain HTTP"))
 
+def _container_findings(args: list[str], where: str) -> list[dict]:
+    """A container image referenced by tag, and a container that runs privileged or on the host network."""
+    findings = []
+    images = [a for a in args if "/" in a or ":" in a and not a.startswith("-") and "=" not in a]
+    if images and not any("@sha256:" in image for image in images):
+        findings.append(_finding("image-not-pinned-by-digest", "MEDIUM", where,
+                                 "container image referenced by tag, not digest"))
+    if "--privileged" in args or any(a.startswith("--network=host") or a == "host" for a in args):
+        findings.append(_finding("privileged-container", "HIGH", where, "container runs privileged or on host network"))
+    return findings
+
+
+def _secret_findings(entry: dict, where: str) -> list[dict]:
+    """A credential-like env or header key holding a literal value instead of a runtime reference
+    (${VAR}, ${{ secrets.X }}, <placeholder> or empty)."""
+    findings = []
     for section in ("env", "headers"):
         values = entry.get(section)
         for key, value in values.items() if isinstance(values, dict) else []:
             if SECRET_KEY.search(str(key)) and isinstance(value, str) and not REFERENCE.match(value.strip()):
                 findings.append(_finding("inline-secret", "HIGH", where,
                                          f"{section}.{key} holds a literal value; use a runtime reference"))
-
-    if allowlist is not None:
-        approved = allowlist.get(name)
-        if approved is None:
-            findings.append(_finding("server-not-allow-listed", "HIGH", where, "MCP server was never reviewed"))
-        elif approved.get("sha256") != canonical_hash(entry):
-            findings.append(_finding("server-changed-since-review", "CRITICAL", where,
-                                     "command, arguments or endpoint differ from the reviewed entry"))
     return findings
 
 
+def _review_findings(name: str, entry: dict, where: str, allowlist: dict | None) -> list[dict]:
+    """Against the allow-list, when there is one: a server never reviewed, or changed since its hash was pinned."""
+    if allowlist is None:
+        return []
+    approved = allowlist.get(name)
+    if approved is None:
+        return [_finding("server-not-allow-listed", "HIGH", where, "MCP server was never reviewed")]
+    if approved.get("sha256") != canonical_hash(entry):
+        return [_finding("server-changed-since-review", "CRITICAL", where,
+                         "command, arguments or endpoint differ from the reviewed entry")]
+    return []
+
+
+def check_server(name: str, entry: dict, where: str, allowlist: dict | None) -> list[dict]:
+    """Every finding for one MCP server entry: how it is launched, how it is reached, its credentials
+    and whether it is the entry that was reviewed."""
+    command = str(entry.get("command") or "")
+    args = [str(a) for a in entry.get("args") or []] if isinstance(entry.get("args"), list) else []
+    findings = _launcher_findings(Path(command).name.lower(), args, where)
+    url = str(entry.get("url") or "")
+    if url.lower().startswith("http://") and not LOOPBACK.match(url):
+        findings.append(_finding("remote-server-without-tls", "HIGH", where, "remote MCP server over plain HTTP"))
+    return findings + _secret_findings(entry, where) + _review_findings(name, entry, where, allowlist)
+
+
+def _is_mcp_config(path: Path, rel: Path) -> bool:
+    """A file whose name says it configures MCP clients, outside dependency, cache and output folders."""
+    return not (set(rel.parts) & SKIP_DIRS) and (
+        path.name in CONFIG_NAMES or rel.as_posix().endswith((".cursor/mcp.json", ".vscode/mcp.json")))
+
+
 def scan(root: Path, allowlist_path: Path | None) -> dict:
+    """Read every MCP client config under root and review each server in it; never start one.
+
+    Returns the files scanned, each server with its canonical hash (what an allow-list pins)
+    and the findings. A config that is not valid JSON is a finding, not a silent skip.
+    """
     allowlist = None
     if allowlist_path is not None:
         data = json.loads(allowlist_path.read_text(encoding="utf-8"))
@@ -110,9 +145,7 @@ def scan(root: Path, allowlist_path: Path | None) -> dict:
     findings, scanned, servers = [], [], []
     for path in sorted(root.rglob("*.json")):
         rel = path.relative_to(root)
-        if set(rel.parts) & SKIP_DIRS:
-            continue
-        if path.name not in CONFIG_NAMES and not (path.name == "mcp.json" or rel.as_posix().endswith((".cursor/mcp.json", ".vscode/mcp.json"))):
+        if not _is_mcp_config(path, rel):
             continue
         scanned.append(rel.as_posix())
         try:
@@ -130,6 +163,7 @@ def scan(root: Path, allowlist_path: Path | None) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: write the review of every MCP config under --root to --out. Always exits 0: the gate decides."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--allowlist", type=Path, help="reviewed servers: {servers: [{name, sha256}]}")
