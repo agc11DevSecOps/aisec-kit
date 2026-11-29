@@ -234,6 +234,16 @@ class McpGuardTests(Repo):
         self.write(".mcp.json", self.CONFIG)
         self.assertNotIn("abc123realtoken", json.dumps(mcp_guard.scan(self.root, None)))
 
+    def test_a_privileged_or_host_network_container_is_flagged_in_every_spelling(self) -> None:
+        pinned = "ghcr.io/acme/mcp@sha256:" + "a" * 64
+        for flags in (["--privileged"], ["--network=host"], ["--network", "host"], ["--net=host"], ["--net", "host"]):
+            with self.subTest(flags):
+                rules = {f["rule"] for f in mcp_guard.check_server("box", {"command": "docker", "args": ["run", *flags, pinned]},
+                                                                   "w", None)}
+                self.assertEqual(rules, {"privileged-container"})
+        isolated = mcp_guard.check_server("box", {"command": "docker", "args": ["run", "--network=none", pinned]}, "w", None)
+        self.assertEqual(isolated, [])
+
 
 class BanditTrackedTests(Repo):
     """Bandit must only see files git knows about, never ignored tool or venv folders."""
