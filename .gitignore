@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 reports/
 .aisec-kit-src/
+.coverage
+.ruff_cache/

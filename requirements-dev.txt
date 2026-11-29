@@ -1,0 +1,9 @@
+# Tools for the kit's own development, not needed by clients: tools/quality.py measures
+# test coverage (coverage.py) and lint (ruff). Versions checked on PyPI on 2026-11-29.
+# Install from the hash-locked file, next to requirements-tools-lock.txt:
+#   python -m pip install --require-hashes -r requirements-dev-lock.txt
+# Regenerate the lock after changing this file (Linux x86_64, Python 3.12, as CI):
+#   uv pip compile requirements-dev.txt --python-version 3.12 \
+#     --python-platform x86_64-unknown-linux-gnu --generate-hashes -o requirements-dev-lock.txt
+coverage==7.17.5
+ruff==0.17.6
