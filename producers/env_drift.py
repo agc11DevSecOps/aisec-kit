@@ -33,6 +33,7 @@ BOOTSTRAP = {"pip", "setuptools", "wheel", "distribute"}
 
 
 def norm(name: str) -> str:
+    """A package name as pip compares it (PEP 503: case and -_. runs folded)."""
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
@@ -41,18 +42,21 @@ URL_VERSION = "(url)"  # a direct reference pins a file, not a version; only pre
 
 
 def lock_pins(text: str) -> dict[str, str]:
+    """{package: version} pinned in a hash-locked requirements file (== pins and hashed URLs)."""
     pins = {norm(m[1]): URL_VERSION for m in URL_PIN.finditer(text)}
     pins.update({norm(m[1]): m[2] for m in PIN.finditer(text)})
     return pins
 
 
 def installed(python: str) -> dict[str, str]:
+    """{package: version} installed in the environment of this interpreter (pip list)."""
     out = subprocess.run([python, "-m", "pip", "list", "--format", "json", "--disable-pip-version-check"],
                          capture_output=True, text=True, check=True, timeout=120)
     return {norm(p["name"]): p["version"] for p in json.loads(out.stdout)}
 
 
 def pip_check(python: str) -> list[str]:
+    """Conflicts `pip check` reports in that environment; empty when every requirement is satisfied."""
     out = subprocess.run([python, "-m", "pip", "check", "--disable-pip-version-check"],
                          capture_output=True, text=True, check=False, timeout=120)
     if out.returncode == 0:
@@ -61,6 +65,7 @@ def pip_check(python: str) -> list[str]:
 
 
 def compare(lock: dict[str, str], env: dict[str, str]) -> dict[str, list]:
+    """What differs between the lock and the environment: other versions, missing and extra packages."""
     # Bootstrap packages are ignored on both sides: a lock may pin setuptools for a build
     # dependency while the venv tooling manages its own copy.
     env = {k: v for k, v in env.items() if k not in BOOTSTRAP}
@@ -74,6 +79,7 @@ def compare(lock: dict[str, str], env: dict[str, str]) -> dict[str, list]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: 0 when the environment matches the lock, 1 on drift (with the fix), 2 when it cannot check."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--python", required=True, help="interpreter of the environment to check")
     ap.add_argument("--lock", type=Path, required=True)

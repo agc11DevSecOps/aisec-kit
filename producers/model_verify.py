@@ -40,10 +40,13 @@ VERIFY_OK, VERIFY_FAILED = 0, 1  # model_signing: 0 verified, 1 verification fai
 
 
 def key_identity(public_key: Path) -> str:
+    """The signer identity a key-based signature is pinned to: the SHA-256 of the public key."""
     return "key:sha256:" + hashlib.sha256(public_key.read_bytes()).hexdigest()
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: verify the model's signature with model_signing and record the result bound to
+    the manifest digest of these files (exit 0, verified or not: G6 decides); exit 2 when it cannot verify."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model-dir", type=Path, required=True)
     ap.add_argument("--signature", type=Path, required=True)

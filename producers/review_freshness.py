@@ -28,6 +28,8 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "reports", 
 
 
 def inputs_digest(root: Path, patterns: list[str]) -> tuple[str, int]:
+    """One SHA-256 over the files a review covered (name and content, symlinks and tool folders
+    left out), and how many there are."""
     files: dict[str, str] = {}
     for pattern in patterns:
         for path in root.glob(pattern):
@@ -39,6 +41,8 @@ def inputs_digest(root: Path, patterns: list[str]) -> tuple[str, int]:
 
 
 def evaluate(root: Path, config: dict, today: dt.date) -> dict:
+    """Each declared review with whether it is due and why: never recorded, record malformed, inputs
+    changed since, review date invalid or in the future, or older than max_age_days."""
     reviews = []
     for item in config.get("reviews", []):
         digest, count = inputs_digest(root, item["inputs"])
@@ -72,6 +76,7 @@ def evaluate(root: Path, config: dict, today: dt.date) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: G14 evidence to --out and, with --ci-output, `<id>_due=true|false` lines. Always 0."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--config", type=Path, required=True)

@@ -41,11 +41,14 @@ def git_python_files(root: Path, source: str) -> list[str] | None:
 
 
 def run_bandit(root: Path, ini: Path | None, extra: list[str], out: Path) -> int:
+    """Run Bandit once with JSON output to `out`; its exit status (0 clean, 1 issues, other: failed)."""
     argv = ["bandit", "-q", *(["--ini", str(ini)] if ini else []), *extra, "-f", "json", "-o", str(out)]
     return subprocess.run(argv, cwd=root, check=False).returncode  # nosec B603 B607
 
 
 def merge(parts: list[dict]) -> dict:
+    """One Bandit report from the reports of several batches: errors and results joined, metrics
+    per file kept, totals recomputed."""
     merged: dict = {"errors": [], "results": [], "metrics": {}, "generated_at": None}
     for part in parts:
         merged["errors"].extend(part.get("errors", []))
@@ -64,6 +67,8 @@ def merge(parts: list[dict]) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: Bandit's exit status (0 or 1) with the merged report in --out; when Bandit fails,
+    its status and no report, so G2 fails closed on missing evidence."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--source", default=".", help="directory inside the repository to scan")
