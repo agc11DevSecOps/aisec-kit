@@ -464,3 +464,71 @@ class ExcludePathTests(unittest.TestCase):
         self.assertTrue(ge._excluded(issue("./tests/fixtures/a.json:3"), pattern))
         self.assertFalse(ge._excluded(issue("src/app.py:3"), pattern))
         self.assertFalse(ge._excluded(issue("tests/test_app.py:3"), pattern))
+
+
+class PolicyRefusalTests(unittest.TestCase):
+    """load_policy refuses every malformed policy with a message that says what is wrong."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "policy.json"
+        self.policy = {"schema_version": ge.POLICY_SCHEMA_VERSION, "gates": [gate()]}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def refused(self, policy: object) -> str:
+        self.path.write_text(json.dumps(policy), encoding="utf-8")
+        with self.assertRaises(ge.PolicyError) as raised:
+            ge.load_policy(self.path)
+        return str(raised.exception)
+
+    def test_a_valid_policy_loads(self) -> None:
+        self.path.write_text(json.dumps(self.policy), encoding="utf-8")
+        self.assertEqual(ge.load_policy(self.path)["gates"][0]["id"], gate()["id"])
+
+    def test_unreadable_or_wrong_schema(self) -> None:
+        self.path.write_text("{not json", encoding="utf-8")
+        with self.assertRaisesRegex(ge.PolicyError, "cannot read policy"):
+            ge.load_policy(self.path)
+        self.assertIn("schema_version", self.refused(self.policy | {"schema_version": "0"}))
+        self.assertIn("non-empty gates list", self.refused(self.policy | {"gates": []}))
+
+    def test_each_broken_gate_is_named(self) -> None:
+        cases = {
+            "gate is missing 'evidence'": {k: v for k, v in gate().items() if k != "evidence"},
+            "unknown adapter": gate(adapter="nope"),
+            "mode must be enforce or advisory": gate(mode="block"),
+            "model-derived evidence cannot be enforcing": gate(adapter="llm_triage", mode="enforce"),
+            "invalid fail_on_severity": gate(fail_on_severity="SEVERE"),
+        }
+        for message, broken in cases.items():
+            with self.subTest(message):
+                self.assertIn(message, self.refused(self.policy | {"gates": [broken]}))
+        self.assertIn("duplicate gate id", self.refused(self.policy | {"gates": [gate(), gate()]}))
+
+    def test_disabled_gates_must_be_a_list_of_accepted_risks(self) -> None:
+        self.assertIn("must be a list", self.refused(self.policy | {"disabled_gates": "G1"}))
+        self.assertIn("entries are objects", self.refused(self.policy | {"disabled_gates": ["G1"]}))
+
+
+class OsvEdgeTests(unittest.TestCase):
+    def package(self, max_severity: object) -> dict:
+        vuln = {"id": "GHSA-1", "affected": [{"ranges": [{"events": [{"fixed": "1.1"}]}]}]}
+        return {"package": {"name": "a", "version": "1", "ecosystem": "PyPI"}, "vulnerabilities": [vuln],
+                "groups": [{"ids": ["GHSA-1"], "max_severity": max_severity}]}
+
+    def test_the_same_package_in_two_lockfiles_is_one_issue(self) -> None:
+        data = {"results": [{"packages": [self.package("5.0")]}, {"packages": [self.package("5.0")]}]}
+        self.assertEqual(len(ge.parse_osv(data, {})), 1)
+
+    def test_an_unreadable_score_counts_as_unscored_so_high(self) -> None:
+        issue = ge.parse_osv({"results": [{"packages": [self.package("not a number")]}]}, {})[0]
+        self.assertEqual(issue.severity, "HIGH")
+
+
+class SarifLocationTests(unittest.TestCase):
+    def test_a_result_without_a_file_is_located_as_unknown(self) -> None:
+        data = {"runs": [{"tool": {"driver": {"name": "zizmor"}},
+                          "results": [{"ruleId": "x", "level": "error", "locations": [{}]}]}]}
+        self.assertEqual(ge.parse_sarif(data, {})[0].location, "?")

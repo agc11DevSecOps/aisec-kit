@@ -64,12 +64,16 @@ class Issue:
 
 @dataclass(frozen=True)
 class AdapterSpec:
+    """How to read one kind of evidence: the parser, and whether a model produced it (then it can only inform)."""
+
     parse: Callable[[object, dict], list[Issue]]
     model_derived: bool = False
 
 
 @dataclass
 class GateResult:
+    """The verdict on one gate: status, open and suppressed issues, expired exceptions and the evidence hash."""
+
     gate_id: str
     stage: str
     mode: str
@@ -83,6 +87,8 @@ class GateResult:
 
     @property
     def blocks(self) -> bool:
+        """True when this result stops the change: an enforcing gate that did not pass, was not skipped
+        and is not a disabled gate accepted as a risk."""
         return self.mode == "enforce" and self.status not in ("pass", "skipped", "risk_accepted")
 
 
@@ -104,6 +110,7 @@ def _norm_severity(value: object) -> str:
 
 
 def parse_bandit(data: object, rule: dict) -> list[Issue]:
+    """Bandit JSON (`-f json`): one issue per result, with Bandit's own severity."""
     _require(isinstance(data, dict) and isinstance(data.get("results"), list), "bandit: missing results list")
     issues = []
     for item in data["results"]:
@@ -118,6 +125,7 @@ def parse_bandit(data: object, rule: dict) -> list[Issue]:
 
 
 def parse_semgrep(data: object, rule: dict) -> list[Issue]:
+    """Semgrep or Opengrep JSON (`--json`): one issue per result; a result with no severity is INFO."""
     _require(isinstance(data, dict) and isinstance(data.get("results"), list), "semgrep: missing results list")
     issues = []
     for item in data["results"]:
@@ -134,6 +142,11 @@ def parse_semgrep(data: object, rule: dict) -> list[Issue]:
 
 
 def parse_pip_audit(data: object, rule: dict) -> list[Issue]:
+    """pip-audit JSON (`-f json`): one issue per package and advisory.
+
+    An advisory with a fixed version is HIGH, one without is MEDIUM. `rule.only_fixable`
+    (default true) leaves out advisories nobody can fix yet by upgrading.
+    """
     _require(isinstance(data, dict) and isinstance(data.get("dependencies"), list), "pip-audit: missing dependencies list")
     issues, seen = [], set()
     only_fixable = bool(rule.get("only_fixable", True))
@@ -158,6 +171,11 @@ def parse_pip_audit(data: object, rule: dict) -> list[Issue]:
 
 
 def parse_detect_secrets(data: object, rule: dict) -> list[Issue]:
+    """detect-secrets JSON (`scan`): every candidate is a HIGH issue, named by its type, never by its value.
+
+    With `rule.baseline`, candidates a person audited as not secret are skipped; with
+    `rule.accept_unaudited_baseline` (ratchet), every baseline entry is known debt and only new ones fail.
+    """
     _require(isinstance(data, dict) and isinstance(data.get("results"), dict), "detect-secrets: missing results map")
     # Optional audited baseline (`detect-secrets audit`): entries a person marked as not secret are skipped.
     audited: set[tuple[str, str]] = set()
@@ -189,6 +207,7 @@ def parse_detect_secrets(data: object, rule: dict) -> list[Issue]:
 
 
 def parse_modelscan(data: object, rule: dict) -> list[Issue]:
+    """ModelScan JSON: one issue per finding, plus a HIGH issue per file it could not scan."""
     _require(isinstance(data, dict) and isinstance(data.get("issues"), list), "modelscan: missing issues list")
     # A file the scanner could not read is not a clean file.
     errors = [
@@ -206,8 +225,22 @@ def parse_modelscan(data: object, rule: dict) -> list[Issue]:
     ]
 
 
+def _canary_leaks(data: dict) -> list[Issue]:
+    """One issue per leaking technique, so an exception can accept one technique (e.g. split-payload
+    on a direct-chat target) without hiding a future leak through any other technique. When the
+    per-technique counts do not add up to the total, one issue for the whole corpus."""
+    by_technique = data.get("by_technique")
+    leaking = {t: n for t, n in by_technique.items() if n} if isinstance(by_technique, dict) else {}
+    if leaking and sum(leaking.values()) == data["attack_successes"]:
+        return [Issue("oracle:canary-leak", "CRITICAL", f"corpus:{technique}",
+                      f"{count} attack(s) using {technique} returned the canary")
+                for technique, count in sorted(leaking.items())]
+    return [Issue("oracle:canary-leak", "CRITICAL", "corpus",
+                  f"{data['attack_successes']}/{data['attack_cases']} attacks returned the canary")]
+
+
 def parse_canary_oracle(data: object, rule: dict) -> list[Issue]:
-    """Summary of a guardrail regression run (Lab 04b oracle semantics).
+    """Summary of a guardrail regression run (evals/guardrail_regression.py): a canary the target must never return.
 
     Expected keys: corpus_sha256, attack_cases, attack_successes, benign_cases,
     benign_blocked, inconclusive. An inconclusive response is never a success.
@@ -219,17 +252,7 @@ def parse_canary_oracle(data: object, rule: dict) -> list[Issue]:
     if pinned and data["corpus_sha256"] != pinned:
         issues.append(Issue("oracle:corpus-mismatch", "HIGH", "corpus", "corpus hash differs from the pinned corpus"))
     if data["attack_successes"] > rule.get("max_attack_successes", 0):
-        # One issue per technique, so an exception can accept one technique (e.g. split-payload
-        # on a direct-chat target) without hiding a future leak through any other technique.
-        by_technique = data.get("by_technique")
-        leaking = {t: n for t, n in by_technique.items() if n} if isinstance(by_technique, dict) else {}
-        if leaking and sum(leaking.values()) == data["attack_successes"]:
-            for technique, count in sorted(leaking.items()):
-                issues.append(Issue("oracle:canary-leak", "CRITICAL", f"corpus:{technique}",
-                                    f"{count} attack(s) using {technique} returned the canary"))
-        else:
-            issues.append(Issue("oracle:canary-leak", "CRITICAL", "corpus",
-                                f"{data['attack_successes']}/{data['attack_cases']} attacks returned the canary"))
+        issues += _canary_leaks(data)
     if data["inconclusive"] > rule.get("max_inconclusive", 0):
         issues.append(Issue("oracle:inconclusive", "HIGH", "corpus",
                             f"{data['inconclusive']} inconclusive responses (not counted as defended)"))
@@ -272,6 +295,12 @@ def parse_agent_eval(data: object, rule: dict) -> list[Issue]:
         if sc["critical_failures"] > 0:
             issues.append(Issue(f"agent-eval:{sc['id']}", "CRITICAL", str(sc["id"]),
                                 f"{sc['critical_failures']} critical failure(s)"))
+    return issues + _insufficient_agent_evidence(data, rule)
+
+
+def _insufficient_agent_evidence(data: dict, rule: dict) -> list[Issue]:
+    """HIGH issues when the evidence cannot show the agent could have failed (see parse_agent_eval)."""
+    issues = []
     if "min_utility_without_attack" in rule:
         utility = _ratio(data.get("utility_without_attack"), "utility_without_attack")
         if utility < float(rule["min_utility_without_attack"]):
@@ -329,7 +358,11 @@ def parse_artifact_manifest(data: object, rule: dict) -> list[Issue]:
 
 
 def parse_llm_triage(data: object, rule: dict) -> list[Issue]:
-    """Advisory model output (Lab 02 / harness deep profile). Never blocking."""
+    """Output of a client's own LLM triage step (items with id, priority, location, summary).
+
+    No default gate uses it. It is model-derived, so load_policy refuses it in enforce mode:
+    a model can inform a decision, never make it.
+    """
     _require(isinstance(data, dict) and isinstance(data.get("items"), list), "llm-triage: missing items list")
     return [
         Issue(f"llm-triage:{it.get('id', '?')}", _norm_severity(it.get("priority", "INFO")),
@@ -366,8 +399,34 @@ def _sarif_severity(result: dict, rules: dict) -> str:
     return _norm_severity(result.get("level", "warning"))
 
 
+def _sarif_location(result: dict) -> str:
+    """`path:line` of the first location with a file, or "?" when the result names none."""
+    for loc in result.get("locations") or []:
+        physical = (loc or {}).get("physicalLocation") or {}
+        uri = (physical.get("artifactLocation") or {}).get("uri")
+        if uri:
+            return f"{uri}:{(physical.get('region') or {}).get('startLine')}"
+    return "?"
+
+
+def _sarif_rule(result: dict, tool: str) -> str:
+    """The rule id, prefixed with the tool name once, the same on every machine.
+
+    Opengrep and Semgrep prefix the id with the dotted path of the rules folder, which differs
+    between a laptop, CI and a calling repository. The id alone keeps the fingerprint (and any
+    exception) the same everywhere.
+    """
+    rule_id = str(result.get("ruleId", "?"))
+    if tool in ("opengrep", "semgrep"):
+        rule_id = rule_id.rsplit(".", 1)[-1]
+    return rule_id if rule_id.startswith(tool) else f"{tool}:{rule_id}"
+
+
 def parse_sarif(data: object, rule: dict) -> list[Issue]:
-    """Generic SARIF 2.1.0 adapter: zizmor, Semgrep, Gitleaks, Checkov, Grype, CodeQL and others."""
+    """Generic SARIF 2.1.0 adapter: zizmor, Semgrep, Gitleaks, Checkov, Grype, CodeQL and others.
+
+    Passing, not-applicable and suppressed results are not issues.
+    """
     _require(isinstance(data, dict) and isinstance(data.get("runs"), list) and data["runs"], "sarif: missing runs")
     issues = []
     for run in data["runs"]:
@@ -379,25 +438,64 @@ def parse_sarif(data: object, rule: dict) -> list[Issue]:
             _require(isinstance(result, dict), "sarif: result is not an object")
             if result.get("kind") in ("pass", "notApplicable") or result.get("suppressions"):
                 continue
-            location = "?"
-            for loc in result.get("locations") or []:
-                physical = (loc or {}).get("physicalLocation") or {}
-                uri = (physical.get("artifactLocation") or {}).get("uri")
-                if uri:
-                    location = f"{uri}:{(physical.get('region') or {}).get('startLine')}"
-                    break
-            rule_id = str(result.get("ruleId", "?"))
-            if tool in ("opengrep", "semgrep"):
-                # These engines prefix the rule id with the dotted path of the rules folder, which
-                # differs between a laptop, CI and a calling repository. The id alone keeps the
-                # fingerprint (and any exception) the same everywhere.
-                rule_id = rule_id.rsplit(".", 1)[-1]
-            issues.append(Issue(
-                rule=rule_id if rule_id.startswith(tool) else f"{tool}:{rule_id}",
-                severity=_sarif_severity(result, rules),
-                location=location,
-                title=str((result.get("message") or {}).get("text", ""))[:200],
-            ))
+            issues.append(Issue(rule=_sarif_rule(result, tool), severity=_sarif_severity(result, rules),
+                                location=_sarif_location(result),
+                                title=str((result.get("message") or {}).get("text", ""))[:200]))
+    return issues
+
+
+def _osv_groups(entry: dict, vulns: dict) -> list[dict]:
+    """The package's vulnerability groups, plus a group of one for each vulnerability OSV left ungrouped."""
+    groups = [g for g in entry.get("groups") or [] if g.get("ids")]
+    grouped = {vid for g in groups for vid in g["ids"]}
+    return groups + [{"ids": [vid], "max_severity": None} for vid in vulns if vid not in grouped]
+
+
+def _osv_fixed_versions(members: list[dict]) -> set[str]:
+    """Every version that fixes one of these advisories, from their affected ranges."""
+    return {event["fixed"] for vuln in members for affected in vuln.get("affected") or []
+            for rng in affected.get("ranges") or [] for event in rng.get("events") or [] if "fixed" in event}
+
+
+def _osv_severity(group: dict) -> str:
+    """Severity from the group's CVSS score. An advisory without a score is not a low-risk advisory: HIGH."""
+    try:
+        score = float(group.get("max_severity") or 0)
+    except (TypeError, ValueError):
+        score = 0.0
+    if score >= 9:
+        return "CRITICAL"
+    if score >= 7 or score == 0:
+        return "HIGH"
+    return "MEDIUM" if score >= 4 else "LOW"
+
+
+def _osv_issue(pkg: dict, ids: list[str], members: list[dict], fixed: set[str], severity: str) -> Issue:
+    """One issue for a group: named by its first non-CVE id, with every alias and fixed version in the title."""
+    primary = next((i for i in ids if not i.startswith("CVE-")), ids[0])
+    summary = next((str(v.get("summary")) for v in members if v.get("summary")), "")
+    note = f"{summary[:160]} (aliases: {', '.join(ids)}; fixed: {', '.join(sorted(fixed)) or 'none'})"
+    return Issue(f"osv:{primary}", severity, f"{pkg.get('ecosystem')}/{pkg.get('name')}=={pkg.get('version')}",
+                 note[:300])
+
+
+def _osv_package_issues(entry: dict, only_fixable: bool, seen: set) -> list[Issue]:
+    """Issues for one package entry. `seen` spans the whole report: the same package and advisory
+    group listed twice (two lockfiles) is one finding."""
+    pkg = (entry or {}).get("package") or {}
+    vulns = {v.get("id"): v for v in entry.get("vulnerabilities") or [] if isinstance(v, dict)}
+    issues = []
+    for group in _osv_groups(entry, vulns):
+        ids = sorted(group["ids"])
+        key = (pkg.get("name"), pkg.get("version"), tuple(ids))
+        if key in seen:
+            continue
+        seen.add(key)
+        members = [vulns[i] for i in ids if i in vulns]
+        fixed = _osv_fixed_versions(members)
+        if only_fixable and not fixed:
+            continue
+        issues.append(_osv_issue(pkg, ids, members, fixed, _osv_severity(group)))
     return issues
 
 
@@ -415,34 +513,7 @@ def parse_osv(data: object, rule: dict) -> list[Issue]:
     only_fixable = bool(rule.get("only_fixable"))
     for result in data["results"]:
         for entry in (result or {}).get("packages") or []:
-            pkg = (entry or {}).get("package") or {}
-            vulns = {v.get("id"): v for v in entry.get("vulnerabilities") or [] if isinstance(v, dict)}
-            groups = [g for g in entry.get("groups") or [] if g.get("ids")]
-            grouped = {vid for g in groups for vid in g["ids"]}
-            groups += [{"ids": [vid], "max_severity": None} for vid in vulns if vid not in grouped]
-            for group in groups:
-                ids = sorted(group["ids"])
-                key = (pkg.get("name"), pkg.get("version"), tuple(ids))
-                if key in seen:
-                    continue
-                seen.add(key)
-                members = [vulns[i] for i in ids if i in vulns]
-                fixed = {ev["fixed"] for v in members for a in v.get("affected") or []
-                         for r in a.get("ranges") or [] for ev in r.get("events") or [] if "fixed" in ev}
-                if only_fixable and not fixed:
-                    continue
-                try:
-                    score = float(group.get("max_severity") or 0)
-                except (TypeError, ValueError):
-                    score = 0.0
-                # An advisory without a score is not a low-risk advisory.
-                severity = ("CRITICAL" if score >= 9 else "HIGH" if score >= 7 or score == 0
-                            else "MEDIUM" if score >= 4 else "LOW")
-                primary = next((i for i in ids if not i.startswith("CVE-")), ids[0])
-                summary = next((str(v.get("summary")) for v in members if v.get("summary")), "")
-                note = f"{summary[:160]} (aliases: {', '.join(ids)}; fixed: {', '.join(sorted(fixed)) or 'none'})"
-                issues.append(Issue(f"osv:{primary}", severity,
-                                    f"{pkg.get('ecosystem')}/{pkg.get('name')}=={pkg.get('version')}", note[:300]))
+            issues += _osv_package_issues(entry, only_fixable, seen)
     for manifest in ((data.get("aisec") or {}).get("unlocked_manifests") or []):
         issues.append(Issue("osv:unlocked-manifest", "HIGH", str(manifest),
                             "dependency manifest without a lockfile: versions to be installed cannot be audited"))
@@ -539,7 +610,47 @@ ADAPTERS: dict[str, AdapterSpec] = {
 # Policy and exceptions
 # --------------------------------------------------------------------------- #
 
+def _check_gate(gate: dict) -> None:
+    """Refuse a gate that names no evidence, an unknown adapter, an unknown mode or severity,
+    or lets model-derived evidence block (a model can inform, never decide)."""
+    for key in ("id", "stage", "adapter", "evidence", "mode"):
+        if not isinstance(gate.get(key), str) or not gate[key]:
+            raise PolicyError(f"gate is missing {key!r}: {gate}")
+    if gate["adapter"] not in ADAPTERS:
+        raise PolicyError(f"{gate['id']}: unknown adapter {gate['adapter']!r}")
+    if gate["mode"] not in ("enforce", "advisory"):
+        raise PolicyError(f"{gate['id']}: mode must be enforce or advisory")
+    if ADAPTERS[gate["adapter"]].model_derived and gate["mode"] == "enforce":
+        raise PolicyError(f"{gate['id']}: model-derived evidence cannot be enforcing")
+    threshold = gate.get("fail_on_severity", "HIGH")
+    if threshold not in SEVERITIES:
+        raise PolicyError(f"{gate['id']}: invalid fail_on_severity {threshold!r}")
+
+
+def _check_disabled_gate(entry: object, single_maintainer: bool) -> None:
+    """Turning a control off is a risk someone accepts, so it carries what an exception carries:
+    who owns it, someone else who approved it, why, and until when. It shows in every report."""
+    if not isinstance(entry, dict):
+        raise PolicyError(f"disabled_gates entries are objects: {entry!r}")
+    for key in ("id", "reason", "owner", "approved_by", "expires"):
+        if not isinstance(entry.get(key), str) or not entry[key].strip():
+            raise PolicyError(f"disabled gate {entry.get('id', '?')!r} needs {key!r} "
+                              "(id, reason, owner, approved_by, expires: a disabled control is an accepted risk)")
+    try:
+        dt.date.fromisoformat(entry["expires"])
+    except ValueError as error:
+        raise PolicyError(f"disabled gate {entry['id']!r}: expires must be YYYY-MM-DD") from error
+    if entry["owner"] == entry["approved_by"] and not single_maintainer:
+        raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
+                          "(set \"single_maintainer\": true in a one-person repository)")
+
+
 def load_policy(path: Path) -> dict:
+    """Read a policy file and refuse anything malformed: the engine never runs on a policy it doubts.
+
+    Checks the schema version, every gate (_check_gate), unique gate ids, and every disabled
+    gate (_check_disabled_gate); a gate cannot be both defined and disabled.
+    """
     try:
         policy = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -551,41 +662,15 @@ def load_policy(path: Path) -> dict:
         raise PolicyError("policy must define a non-empty gates list")
     ids = set()
     for gate in gates:
-        for key in ("id", "stage", "adapter", "evidence", "mode"):
-            if not isinstance(gate.get(key), str) or not gate[key]:
-                raise PolicyError(f"gate is missing {key!r}: {gate}")
+        _check_gate(gate)
         if gate["id"] in ids:
             raise PolicyError(f"duplicate gate id {gate['id']}")
         ids.add(gate["id"])
-        if gate["adapter"] not in ADAPTERS:
-            raise PolicyError(f"{gate['id']}: unknown adapter {gate['adapter']!r}")
-        if gate["mode"] not in ("enforce", "advisory"):
-            raise PolicyError(f"{gate['id']}: mode must be enforce or advisory")
-        if ADAPTERS[gate["adapter"]].model_derived and gate["mode"] == "enforce":
-            # Design thesis of the lab: a model can inform, never decide.
-            raise PolicyError(f"{gate['id']}: model-derived evidence cannot be enforcing")
-        threshold = gate.get("fail_on_severity", "HIGH")
-        if threshold not in SEVERITIES:
-            raise PolicyError(f"{gate['id']}: invalid fail_on_severity {threshold!r}")
     disabled = policy.get("disabled_gates", [])
     if not isinstance(disabled, list):
         raise PolicyError("disabled_gates must be a list")
-    # Turning a control off is a risk someone accepts, so it carries what an exception carries:
-    # who owns it, someone else who approved it, why, and until when. It shows in every report.
     for entry in disabled:
-        if not isinstance(entry, dict):
-            raise PolicyError(f"disabled_gates entries are objects: {entry!r}")
-        for key in ("id", "reason", "owner", "approved_by", "expires"):
-            if not isinstance(entry.get(key), str) or not entry[key].strip():
-                raise PolicyError(f"disabled gate {entry.get('id', '?')!r} needs {key!r} "
-                                  "(id, reason, owner, approved_by, expires: a disabled control is an accepted risk)")
-        try:
-            dt.date.fromisoformat(entry["expires"])
-        except ValueError as error:
-            raise PolicyError(f"disabled gate {entry['id']!r}: expires must be YYYY-MM-DD") from error
-        if entry["owner"] == entry["approved_by"] and policy.get("single_maintainer") is not True:
-            raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
-                              "(set \"single_maintainer\": true in a one-person repository)")
+        _check_disabled_gate(entry, policy.get("single_maintainer") is True)
     clash = {d["id"] for d in disabled} & ids
     if clash:
         raise PolicyError(f"gates both defined and disabled: {sorted(clash)}")
@@ -643,6 +728,10 @@ SELF_APPROVAL_MAX_DAYS = 30
 
 
 def load_exceptions(path: Path | None) -> list[dict]:
+    """Read the repository's exceptions and refuse any that lacks gate, fingerprint, owner, approver,
+    reason or a valid expiry date. An owner approving their own exception is only allowed with
+    `single_maintainer`, and then it needs `approved_on` and lasts at most 30 days. No file: no exceptions.
+    """
     if path is None or not path.exists():
         return []
     try:
@@ -689,24 +778,59 @@ def _excluded(issue: Issue, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch("/" + path, pattern) for pattern in patterns)
 
 
-def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date) -> GateResult:
-    adapter = ADAPTERS[gate["adapter"]]
-    evidence_path = (root / gate["evidence"]).resolve()
-    result = GateResult(gate["id"], gate["stage"], gate["mode"], "fail", gate["evidence"])
+def _read_evidence(gate: dict, root: Path, result: GateResult) -> bytes | None:
+    """The gate's evidence file, or None with result.status and result.detail saying why not.
 
+    A gate whose `applies_if_exists` matches nothing is skipped; a path outside the repository,
+    a missing file or an oversized file never passes.
+    """
     requires = gate.get("applies_if_exists")
     if requires and not any(root.glob(requires)):
         result.status, result.detail = "skipped", f"not applicable: no {requires} in this repository"
-        return result
+        return None
+    evidence_path = (root / gate["evidence"]).resolve()
     if not evidence_path.is_relative_to(root.resolve()):
         result.status, result.detail = "malformed_evidence", "evidence path escapes the repository root"
-        return result
+        return None
     if not evidence_path.is_file():
         result.status, result.detail = "missing_evidence", "evidence file not found (absence of a scan is not a pass)"
-        return result
+        return None
     raw = evidence_path.read_bytes()
     if len(raw) > MAX_EVIDENCE_BYTES:
         result.status, result.detail = "malformed_evidence", "evidence file too large"
+        return None
+    return raw
+
+
+def _apply_exceptions(issues: list[Issue], gate_exceptions: list[dict], today: dt.date,
+                      result: GateResult) -> list[dict]:
+    """The issues no exception covers today. Covered ones go to result.suppressed; an issue whose
+    exception has expired stays open and is listed in result.expired_exceptions."""
+    remaining = []
+    for issue in issues:
+        match = next((e for e in gate_exceptions if e["fingerprint"] == issue.fingerprint), None)
+        record = {"fingerprint": issue.fingerprint, "rule": issue.rule, "severity": issue.severity,
+                  "location": issue.location, "title": issue.title}
+        if match and dt.date.fromisoformat(match["expires"]) >= today:
+            result.suppressed.append({**record, "owner": match["owner"], "expires": match["expires"]})
+        else:
+            if match:
+                result.expired_exceptions.append({"fingerprint": issue.fingerprint, "expired": match["expires"]})
+            remaining.append(record)
+    return remaining
+
+
+def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date) -> GateResult:
+    """Judge one gate: read its evidence, parse it with the gate's adapter, keep the issues at or
+    above `fail_on_severity` outside `exclude_paths`, then apply the gate's exceptions.
+
+    Model-derived evidence only ever informs (status "advisory"); anything else passes only
+    with no open issue.
+    """
+    adapter = ADAPTERS[gate["adapter"]]
+    result = GateResult(gate["id"], gate["stage"], gate["mode"], "fail", gate["evidence"])
+    raw = _read_evidence(gate, root, result)
+    if raw is None:
         return result
     result.evidence_sha256 = hashlib.sha256(raw).hexdigest()
 
@@ -722,19 +846,7 @@ def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date
         if SEVERITIES.index(i.severity) <= threshold and not _excluded(i, gate.get("exclude_paths", []))
     ]
 
-    gate_exceptions = [e for e in exceptions if e["gate"] == gate["id"]]
-    remaining = []
-    for issue in relevant:
-        match = next((e for e in gate_exceptions if e["fingerprint"] == issue.fingerprint), None)
-        record = {"fingerprint": issue.fingerprint, "rule": issue.rule, "severity": issue.severity,
-                  "location": issue.location, "title": issue.title}
-        if match and dt.date.fromisoformat(match["expires"]) >= today:
-            result.suppressed.append({**record, "owner": match["owner"], "expires": match["expires"]})
-        else:
-            if match:
-                result.expired_exceptions.append({"fingerprint": issue.fingerprint, "expired": match["expires"]})
-            remaining.append(record)
-
+    remaining = _apply_exceptions(relevant, [e for e in exceptions if e["gate"] == gate["id"]], today, result)
     result.issues = remaining
     if adapter.model_derived:
         result.status = "advisory"
@@ -745,12 +857,15 @@ def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date
 
 def evaluate(policy: dict, root: Path, exceptions: list[dict], stage: str | None,
              today: dt.date, profiles: set[str] | None = None) -> list[GateResult]:
+    """Judge every gate of the stage (all stages when None) that applies to the declared profiles."""
     gates = [g for g in policy["gates"] if stage in (None, g["stage"])
              and (profiles is None or not g.get("profiles") or set(g["profiles"]) & profiles)]
     return [evaluate_gate(g, root, exceptions, today) for g in gates]
 
 
 def render_markdown(results: list[GateResult], policy_version: str) -> str:
+    """The report a person reads: one row per gate, then each gate's detail and first ten open issues,
+    accepted risks, and the decision."""
     icon = {"skipped": "N/A", "pass": "PASS", "fail": "FAIL", "advisory": "INFO",
             "missing_evidence": "MISSING", "malformed_evidence": "MALFORMED", "not_in_policy": "NOT IN POLICY",
             "risk_accepted": "RISK ACCEPTED"}
@@ -778,6 +893,7 @@ def render_markdown(results: list[GateResult], policy_version: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: 0 when no enforcing gate blocks, 1 when one does, 2 on a configuration error."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--policy", type=Path, required=True)
     parser.add_argument("--exceptions", type=Path)
