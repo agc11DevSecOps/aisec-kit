@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec)
 # SPDX-License-Identifier: Apache-2.0
-"""Git pre-commit hook: no commit while the kit's tests or the PR gates are red.
+"""Git pre-commit hook: no commit while the PR gates are red (and, in the kit itself, its tests).
 
 Install once per clone, together with the kit's tool environment:
 
@@ -43,12 +43,15 @@ def run(label: str, cmd: list[str], cwd: Path) -> bool:
     return False
 
 
-def main() -> int:
-    root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                               check=True).stdout.strip())
-    doctor = [sys.executable, str(KIT / "aisec.py"), "doctor", "--root", str(root)]
-    checks = [("environment (aisec.py doctor)", doctor),
-              ("kit tests", [sys.executable, "-m", "unittest", "discover", "-b", "-s", str(KIT / "tests")])]
+def checks_for(root: Path) -> list[tuple[str, list[str]]]:
+    """The checks a commit in `root` must pass, in order.
+
+    The kit's own tests run only when the commit is in the kit's repository: in a client
+    repository they would test the kit, not the change, and the kit's CI already runs them.
+    """
+    checks = [("environment (aisec.py doctor)", [sys.executable, str(KIT / "aisec.py"), "doctor", "--root", str(root)])]
+    if root.resolve() == KIT.resolve():
+        checks.append(("kit tests", [sys.executable, "-m", "unittest", "discover", "-b", "-s", str(KIT / "tests")]))
     gates = [sys.executable, str(KIT / "aisec.py"), "run", "--stage", "pr", "--root", str(root)]
     for flag, name in (("--policy", "policy.json"), ("--exceptions", "exceptions.json")):
         if (root / ".aisec" / name).is_file():
@@ -58,6 +61,13 @@ def main() -> int:
     if env_python and lock:
         checks.append(("environment vs lockfile", [sys.executable, str(KIT / "producers" / "env_drift.py"),
                                                    "--python", os.path.expanduser(env_python), "--lock", lock]))
+    return checks
+
+
+def main() -> int:
+    root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                               check=True).stdout.strip())
+    checks = checks_for(root)
     for label, cmd in checks:
         if not run(label, cmd, root):
             print(f"aisec pre-commit: {label} failed; commit refused (skip once with --no-verify)")

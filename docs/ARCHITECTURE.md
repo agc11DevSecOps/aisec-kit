@@ -46,7 +46,7 @@ answer earlier.
 ```mermaid
 flowchart LR
   subgraph DEV["Developer machine (Linux, macOS or WSL2; any editor or coding agent)"]
-    hook["pre-commit hook<br/>doctor, kit tests, PR gates"]
+    hook["pre-commit hook<br/>doctor, PR gates"]
   end
   subgraph CI["CI (GitHub Actions; GitLab and Jenkins through the same CLI)"]
     repo["Repositories<br/>kit, client"]
@@ -159,7 +159,7 @@ How hot or fast the hardware may run is the operator's choice, not part of the k
 | `aisec.py` + `core/gate_engine.py` | Any supported machine: developer machine, hosted runner, evaluation host | Nothing | Runs the producers of a stage, evaluates every gate against the policy, writes the report; `doctor` checks Python and every tool a stage needs |
 | Producers (`producers/`, zizmor, detect-secrets, Opengrep, Bandit, OSV-Scanner, pip-audit) | Same machine as `aisec.py` | Nothing | Write evidence files under `reports/aisec/` |
 | `tools/bootstrap.py` | Developer machine | Nothing | Python 3.12 environment from the hash-locked requirements, pinned binaries, pre-commit hook |
-| pre-commit hook (`tools/pre_commit.py`) | Developer machine | Nothing | Doctor, kit tests and PR gates before every commit |
+| pre-commit hook (`tools/pre_commit.py`) | Developer machine | Nothing | Doctor and PR gates before every commit; in the kit's own repository, its tests too |
 | Reusable workflow (`.github/workflows/aisec-kit.yml`) | GitHub-hosted runner | Nothing | The kit for any repository, pinned by commit SHA |
 | Ephemeral runner (`tools/eval_runner.sh`) | Evaluation host, unprivileged user | Nothing (outbound only) | Supply-chain and evaluation stages; one job, then deregistered |
 | Ollama (or another model server) | Evaluation host, client runtime | `127.0.0.1:11434` | Local models: aisec-guard's reviewer, G9's intent guard |
@@ -200,7 +200,7 @@ sequenceDiagram
   participant GH as GitHub
   participant VM as Hosted runner
   participant Ext as PyPI, Releases, OSV
-  Dev->>Dev: pre-commit hook (optional): doctor, tests, PR gates
+  Dev->>Dev: pre-commit hook (optional): doctor, PR gates
   Dev->>GH: push / open pull request
   GH->>VM: start a fresh VM (contents: read)
   VM->>VM: refuse a kit_ref that is not a 40-character SHA

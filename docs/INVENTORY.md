@@ -123,7 +123,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | Path | What it is for | Used by | Tested by |
 | --- | --- | --- | --- |
 | `tools/bootstrap.py` | One-time setup: Python 3.12 environment from the lock, pinned binaries, pre-commit hook, doctor | Users | `test_setup.py`, the first-run CI job |
-| `tools/pre_commit.py` | The pre-commit hook: doctor, kit tests, PR gates | git | `test_setup.py` |
+| `tools/pre_commit.py` | The pre-commit hook: doctor and PR gates (and the kit's tests, in the kit itself) | git | `test_setup.py` |
 | `tools/install_binary.py` | Installs a pinned binary after checking its SHA-256 | `bootstrap.py`, CI | `test_install_binary.py` |
 | `tools/eval_runner.sh` | Registers a self-hosted runner for one evaluation job, then removes it | Operators | Review; proven on the reference runner |
 | `tools/spdx_headers.py` | Checks and adds the SPDX copyright and license header to the kit's own files | Contributors | `test_packaging.py` |
