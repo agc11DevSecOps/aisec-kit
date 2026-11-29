@@ -148,7 +148,7 @@ class ToolLockTests(unittest.TestCase):
         self.assertNotRegex(lock, r"(?m)^semgrep==", "Semgrep pins a vulnerable mcp; G2 uses the Opengrep binary")
         self.assertNotRegex(lock, r"(?m)^mcp==1\.", "mcp 1.x is back in the tools lock")
 
-    def test_g1_ignores_the_kit_sha_in_a_calling_workflow_and_nothing_else(self) -> None:
+    def test_g1_ignores_a_pinned_commit_sha_in_a_workflow_and_nothing_else(self) -> None:
         config = json.loads((KIT / "config" / "aisec.config.json").read_text(encoding="utf-8"))
         argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
         pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
@@ -157,6 +157,12 @@ class ToolLockTests(unittest.TestCase):
         self.assertTrue(pattern.search(f'      kit_ref: "{sha}"'))
         self.assertFalse(pattern.search(f"      api_key: {sha}"))
         self.assertFalse(pattern.search(f"      kit_ref: {sha} # plus something else"))
+        # The same commit checked out with actions/checkout (`ref:`), as a client's evaluation job does.
+        self.assertTrue(pattern.search(f"          ref: {sha}"))
+        self.assertTrue(pattern.search(f"          ref: '{sha}'"))
+        self.assertFalse(pattern.search(f"          ref: {sha} # a comment could hide a secret"))
+        self.assertFalse(pattern.search(f"          refresh_token: {sha}"))
+        self.assertFalse(pattern.search(f"          preref: {sha}"))
 
     def test_g1_skips_only_the_hash_pinned_vendored_rules(self) -> None:
         policy = json.loads((KIT / "policy" / "ai-security-gates.v2.json").read_text(encoding="utf-8"))

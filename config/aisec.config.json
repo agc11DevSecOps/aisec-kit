@@ -113,7 +113,7 @@
         "--exclude-files",
         "(^|/)(\\.git|reports|node_modules|\\.venv[^/]*)/|(^|/)\\.secrets\\.baseline$|\\.sig$|\\.pub\\.pem$",
         "--exclude-lines",
-        "\"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*\"\\s*:\\s*\"[0-9a-f]{16,64}\"|\"content\"\\s*:\\s*\"[0-9a-f]{64}\"|\"(version|revision)\"\\s*:\\s*\"[0-9a-f]{40}\"|^\\s*kit_ref:\\s*[\"']?[0-9a-f]{40}[\"']?\\s*$"
+        "\"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*\"\\s*:\\s*\"[0-9a-f]{16,64}\"|\"content\"\\s*:\\s*\"[0-9a-f]{64}\"|\"(version|revision)\"\\s*:\\s*\"[0-9a-f]{40}\"|^\\s*(kit_)?ref:\\s*[\"']?[0-9a-f]{40}[\"']?\\s*$"
       ],
       "capture_stdout": true,
       "evidence": "{evidence_dir}/detect-secrets.json",
