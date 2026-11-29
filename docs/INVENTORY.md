@@ -31,7 +31,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | Path | What it is for | Used by | Tested by |
 | --- | --- | --- | --- |
 | `.github/workflows/aisec-kit.yml` | The reusable workflow clients call with one `uses:` line: PR gates on a hosted runner; supply chain and evaluation on a self-hosted one | Client repositories, the kit's CI | `test_reusable_workflow.py` |
-| `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, code quality report, first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
+| `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, the G9 runner with AgentDojo, code quality report, first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
 | `.aisec/profiles.json` | The kit's own profile declaration, for the gates on itself | `aisec.py` | The kit's gates on itself |
 | `.aisec/agents.manifest.json` | The kit's own agents, for G10 | G10 | The kit's gates on itself |
 | `.aisec/mcp-gateway.json` | Declares the aisec-guard demo's gateway, for G15 on itself | G15 | The kit's gates on itself |
