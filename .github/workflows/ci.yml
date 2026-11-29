@@ -63,6 +63,30 @@ jobs:
           python ../../tools/install_binary.py agentgateway --dest "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/guard/bin/python" -m unittest discover -s tests -v
 
+  agent-eval-tests:
+    # The G9 runner's end-to-end tests run a fake agent through AgentDojo, which only
+    # requirements-agent-eval-lock.txt installs; elsewhere they are skipped. Here they must run.
+    name: G9 runner tests (AgentDojo)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+      - name: Run the G9 tests with AgentDojo installed
+        env:
+          AISEC_REQUIRE_AGENTDOJO: "1"
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install -q --require-hashes -r requirements-agent-eval-lock.txt
+          "$RUNNER_TEMP/venv/bin/python" -m unittest -v tests.test_agentdojo_eval
+
   quality:
     # How readable and how well tested the kit's own code is: coverage, docstrings,
     # complexity per function and lint (tools/quality.py). Advisory: the report lands in

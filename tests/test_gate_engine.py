@@ -447,8 +447,8 @@ class SastRuleIdTests(unittest.TestCase):
                 "artifactLocation": {"uri": "app.py"}, "region": {"startLine": 5}}}]}]}]}
 
     def test_same_fingerprint_on_laptop_ci_and_a_calling_repository(self) -> None:
-        ids = ["fase9-secure-ai-pipeline.rules.sast.gitlab.python.eval.python_eval_rule-eval",
-               "home.runner.work._temp.aisec-kit.fase9-secure-ai-pipeline.rules.sast.gitlab.python.eval.python_eval_rule-eval"]
+        ids = ["my-repo.rules.sast.gitlab.python.eval.python_eval_rule-eval",
+               "home.runner.work._temp.aisec-kit.my-repo.rules.sast.gitlab.python.eval.python_eval_rule-eval"]
         issues = [ge.parse_sarif(self.sarif(i), {})[0] for i in ids]
         self.assertEqual({i.rule for i in issues}, {"opengrep:python_eval_rule-eval"})
         self.assertEqual(issues[0].fingerprint, issues[1].fingerprint)
