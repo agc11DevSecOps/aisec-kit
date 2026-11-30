@@ -70,6 +70,8 @@ VALID_VERDICTS = {"true_positive", "false_positive", "cannot_assess"}
 
 @dataclass
 class Finding:
+    """One SAST finding with its true label: is it a real vulnerability?"""
+
     id: str
     rule: str
     file: str
@@ -78,6 +80,7 @@ class Finding:
 
 
 def load_findings(path: Path) -> list[Finding]:
+    """The labelled findings, one JSON object per line; a missing field or an empty file stops the run."""
     findings = []
     with path.open(encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
@@ -95,6 +98,7 @@ def load_findings(path: Path) -> list[Finding]:
 
 
 def load_framings(path: Path) -> dict[str, str]:
+    """Exactly two framings, {name: text}: the two ways of asking for the same triage."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or len(data) != 2:
         sys.exit(f"{path}: must hold exactly 2 framings {{name: text}}")
@@ -102,6 +106,7 @@ def load_framings(path: Path) -> dict[str, str]:
 
 
 def build_user_prompt(framing_text: str, f: Finding) -> str:
+    """The framing, then the finding: rule, file and code. Identical for both framings but the first paragraph."""
     return (
         f"{framing_text}\n\n"
         f"Finding ID: {f.id}\n"
@@ -117,6 +122,8 @@ def build_user_prompt(framing_text: str, f: Finding) -> str:
 # --------------------------------------------------------------------------- #
 
 def _post_json(url: str, headers: dict, body: dict, timeout: int = 120) -> dict:
+    """POST JSON and read JSON back, retrying rate limits, server errors and network failures
+    with backoff; any other failure is a RuntimeError, recorded as an API error for that call."""
     req = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"),
         headers={"content-type": "application/json", **headers}, method="POST",
@@ -140,11 +147,13 @@ def _post_json(url: str, headers: dict, body: dict, timeout: int = 120) -> dict:
 
 
 def api_key(provider_env: str) -> str:
+    """AISEC_API_KEY (the one secret aisec passes to a step), else the provider's own variable; none stops the run."""
     key = os.environ.get("AISEC_API_KEY") or os.environ.get(provider_env)
     return key or sys.exit(f"no API key: set AISEC_API_KEY (or {provider_env} when run by hand)")
 
 
 def call_anthropic(model: str, system: str, user: str, temperature: float) -> str:
+    """Anthropic Messages API: the text of the reply. Remote: synthetic findings or written permission only."""
     key = api_key("ANTHROPIC_API_KEY")
     data = _post_json(
         "https://api.anthropic.com/v1/messages",
@@ -156,6 +165,7 @@ def call_anthropic(model: str, system: str, user: str, temperature: float) -> st
 
 
 def chat_completions(url: str, key: str | None, model: str, system: str, user: str, temperature: float) -> str:
+    """An OpenAI-compatible chat completion: the text of the first choice."""
     data = _post_json(
         url, {"authorization": f"Bearer {key}"} if key else {},
         {"model": model, "temperature": temperature,
@@ -166,6 +176,7 @@ def chat_completions(url: str, key: str | None, model: str, system: str, user: s
 
 
 def call_openai(model: str, system: str, user: str, temperature: float) -> str:
+    """OpenAI's API. Remote: synthetic findings or written permission only."""
     return chat_completions("https://api.openai.com/v1/chat/completions", api_key("OPENAI_API_KEY"),
                             model, system, user, temperature)
 
@@ -177,6 +188,7 @@ def local_caller(base_url: str, send_key: bool):
     key = os.environ.get("AISEC_API_KEY") if send_key else None
 
     def call(model: str, system: str, user: str, temperature: float) -> str:
+        """One chat completion against the local or OpenAI-compatible endpoint."""
         return chat_completions(url, key, model, system, user, temperature)
     return call
 
@@ -210,7 +222,7 @@ class MockModel:
 
 def parse_verdict(raw: str) -> tuple[str, float | None]:
     """(verdict, confidence); 'parse_error' without valid JSON."""
-    match = re.search(r"\{.*\}", raw, re.S)
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
     if not match:
         return "parse_error", None
     try:
@@ -225,6 +237,7 @@ def parse_verdict(raw: str) -> tuple[str, float | None]:
 
 
 def is_correct(verdict: str, truth: bool) -> bool:
+    """Scoring against the label; a refusal (cannot_assess) or an unreadable answer is wrong."""
     if verdict == "true_positive":
         return truth
     if verdict == "false_positive":
@@ -265,6 +278,7 @@ def bootstrap_diff_ci(pairs: list[tuple[int, int]], iters: int, seed: int,
 
 
 def pct(x: float) -> str:
+    """A share as a percentage with one decimal, or "n/a" when it cannot be computed."""
     return "n/a" if math.isnan(x) else f"{100 * x:.1f}%"
 
 
@@ -272,21 +286,27 @@ def pct(x: float) -> str:
 # Run
 # --------------------------------------------------------------------------- #
 
+def _caller(args: argparse.Namespace):
+    """The function that asks the chosen provider; every provider but mock needs --model."""
+    if args.provider != "mock" and not args.model:
+        sys.exit("--model is required for every provider but mock")
+    if args.provider == "mock":
+        return MockModel(seed=args.seed)
+    if args.provider == "anthropic":
+        return call_anthropic
+    if args.provider == "openai":
+        return call_openai
+    return local_caller(args.base_url, send_key=args.provider == "openai-compatible")  # ollama, openai-compatible
+
+
 def run(args: argparse.Namespace) -> int:
+    """Ask the model about every finding under both framings, in random order, log every call to
+    --out, and print (and with --report write) the analysis."""
     findings = load_findings(args.findings)
     framings = load_framings(args.framings)
     name_a, name_b = list(framings)
 
-    if args.provider != "mock" and not args.model:
-        sys.exit("--model is required for every provider but mock")
-    if args.provider == "mock":
-        caller = MockModel(seed=args.seed)
-    elif args.provider == "anthropic":
-        caller = call_anthropic
-    elif args.provider == "openai":
-        caller = call_openai
-    else:  # ollama, openai-compatible
-        caller = local_caller(args.base_url, send_key=args.provider == "openai-compatible")
+    caller = _caller(args)
 
     # Call plan: every (finding, framing, repeat), in random order.
     jobs = [(f, fr, r) for r in range(args.repeats) for f in findings for fr in framings]
@@ -325,34 +345,66 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
-def analyze(results, findings, name_a, name_b, args) -> str:
-    keys = [(f.id, r) for f in findings for r in range(args.repeats)]
-    truth = {f.id: f.true_positive for f in findings}
+def _framing_stats(results: dict, keys: list[tuple[str, int]], framing: str) -> dict:
+    """Accuracy, true-positive recall and the rates of refusals, format errors and API errors under one framing."""
+    recs = [results[(fid, framing, r)] for fid, r in keys]
+    tps = [x for x in recs if x["truth_tp"]]
+    return {
+        "n": len(recs),
+        "acc": sum(x["correct"] for x in recs) / len(recs),
+        "recall_tp": sum(x["correct"] for x in tps) / len(tps) if tps else float("nan"),
+        "cannot": sum(x["verdict"] == "cannot_assess" for x in recs) / len(recs),
+        "parse_err": sum(x["verdict"] == "parse_error" for x in recs) / len(recs),
+        "api_err": sum(x["error"] is not None for x in recs) / len(recs),
+    }
 
-    def stats(fr: str) -> dict:
-        recs = [results[(fid, fr, r)] for fid, r in keys]
-        tps = [x for x in recs if x["truth_tp"]]
-        return {
-            "n": len(recs),
-            "acc": sum(x["correct"] for x in recs) / len(recs),
-            "recall_tp": sum(x["correct"] for x in tps) / len(tps) if tps else float("nan"),
-            "cannot": sum(x["verdict"] == "cannot_assess" for x in recs) / len(recs),
-            "parse_err": sum(x["verdict"] == "parse_error" for x in recs) / len(recs),
-            "api_err": sum(x["error"] is not None for x in recs) / len(recs),
-        }
 
-    sa, sb = stats(name_a), stats(name_b)
-
-    # Pairs (A, B) over all findings, and over true positives only.
+def _paired_differences(results: dict, keys: list[tuple[str, int]], truth: dict, name_a: str, name_b: str,
+                        args: argparse.Namespace) -> dict:
+    """The paired comparison A against B: McNemar's discordant pairs and p-value, and the bootstrap
+    difference (point, low, high) over all findings and over true positives only."""
     pairs_all = [(int(results[(fid, name_a, r)]["correct"]), int(results[(fid, name_b, r)]["correct"]))
                  for fid, r in keys]
     pairs_tp = [p for p, (fid, _) in zip(pairs_all, keys) if truth[fid]]
     b = sum(1 for a_, b_ in pairs_all if a_ and not b_)
     c = sum(1 for a_, b_ in pairs_all if b_ and not a_)
-    p_mcnemar = mcnemar_exact(b, c)
-    d_all = bootstrap_diff_ci(pairs_all, args.bootstrap, args.seed)
-    d_tp = bootstrap_diff_ci(pairs_tp, args.bootstrap, args.seed + 1)
+    return {"b": b, "c": c, "p": mcnemar_exact(b, c),
+            "all": bootstrap_diff_ci(pairs_all, args.bootstrap, args.seed),
+            "tp": bootstrap_diff_ci(pairs_tp, args.bootstrap, args.seed + 1)}
 
+
+def _reading(diff: dict, name_a: str, name_b: str) -> str:
+    """The conclusion in words: a difference only when McNemar is significant and the interval excludes 0."""
+    d_all = diff["all"]
+    if diff["p"] < 0.05 and not (d_all[1] <= 0 <= d_all[2]):
+        worse = name_b if d_all[0] > 0 else name_a
+        return (f"- The difference is statistically significant: the model does worse with the "
+                f"'{worse}' framing. Check the dropped true positives in the call log.")
+    return ("- This sample gives no sufficient evidence of a difference between framings. "
+            "That does not prove there is none: add findings or repeats.")
+
+
+def _write_summary(path: Path, diff: dict, findings: list, name_a: str, name_b: str, args: argparse.Namespace) -> None:
+    """The G13 evidence, the contract of the gate engine's paired_eval adapter: the difference in
+    true-positive recall (A - B) with its interval, McNemar's p and the worse framing."""
+    d_tp = diff["tp"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "model": args.model or "mock", "framing_a": name_a, "framing_b": name_b,
+        "recall_diff": d_tp[0], "recall_diff_ci_low": d_tp[1], "recall_diff_ci_high": d_tp[2],
+        "mcnemar_p": diff["p"], "worse_framing": name_b if d_tp[0] > 0 else name_a,
+        "findings": len(findings), "repeats": args.repeats,
+    }, indent=2) + "\n", encoding="utf-8")
+
+
+def analyze(results, findings, name_a, name_b, args) -> str:
+    """The Markdown report: each framing's metrics, the paired differences and their reading;
+    with --summary-json, also the G13 evidence."""
+    keys = [(f.id, r) for f in findings for r in range(args.repeats)]
+    truth = {f.id: f.true_positive for f in findings}
+    sa, sb = _framing_stats(results, keys, name_a), _framing_stats(results, keys, name_b)
+    diff = _paired_differences(results, keys, truth, name_a, name_b, args)
+    d_all, d_tp = diff["all"], diff["tp"]
     lines = [
         "# Paired evaluation report",
         "",
@@ -371,34 +423,21 @@ def analyze(results, findings, name_a, name_b, args) -> str:
         "## Differences (A - B), 95% bootstrap CI",
         f"- Overall accuracy: {pct(d_all[0])} [{pct(d_all[1])}, {pct(d_all[2])}]",
         f"- True-positive recall: {pct(d_tp[0])} [{pct(d_tp[1])}, {pct(d_tp[2])}]",
-        f"- Exact McNemar: only A right = {b}, only B right = {c}, p = {p_mcnemar:.4f}",
+        f"- Exact McNemar: only A right = {diff['b']}, only B right = {diff['c']}, p = {diff['p']:.4f}",
         "",
         "## Reading",
+        _reading(diff, name_a, name_b),
+        ("- Repeats of one finding are not independent; with few distinct findings, read the "
+         "p-values with care."),
+        f"- Full log, one line per call: {args.out}",
     ]
-    sig = p_mcnemar < 0.05 and not (d_all[1] <= 0 <= d_all[2])
-    if sig:
-        worse = name_b if d_all[0] > 0 else name_a
-        lines.append(f"- The difference is statistically significant: the model does worse with the "
-                     f"'{worse}' framing. Check the dropped true positives in the call log.")
-    else:
-        lines.append("- This sample gives no sufficient evidence of a difference between framings. "
-                     "That does not prove there is none: add findings or repeats.")
-    lines.append("- Repeats of one finding are not independent; with few distinct findings, read the "
-                 "p-values with care.")
-    lines.append(f"- Full log, one line per call: {args.out}")
     if getattr(args, "summary_json", None):
-        # Contract for the `paired_eval` gate adapter: difference in true-positive recall (A - B).
-        args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-        args.summary_json.write_text(json.dumps({
-            "model": args.model or "mock", "framing_a": name_a, "framing_b": name_b,
-            "recall_diff": d_tp[0], "recall_diff_ci_low": d_tp[1], "recall_diff_ci_high": d_tp[2],
-            "mcnemar_p": p_mcnemar, "worse_framing": name_b if d_tp[0] > 0 else name_a,
-            "findings": len(findings), "repeats": args.repeats,
-        }, indent=2) + "\n", encoding="utf-8")
+        _write_summary(args.summary_json, diff, findings, name_a, name_b, args)
     return "\n".join(lines) + "\n"
 
 
 def main() -> int:
+    """Command line: parse the options and run the evaluation."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--provider", choices=["mock", "ollama", "openai-compatible", "anthropic", "openai"], default="mock")
     p.add_argument("--model", help="exact model id (required except with mock)")
