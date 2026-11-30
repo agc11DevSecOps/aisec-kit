@@ -21,7 +21,51 @@ WITHHELD = "[result withheld: instruction detected]"
 
 
 def _sha(text: str) -> str:
+    """A short hash for the report: which texts were checked, never what they said."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _clean_block(block: object, check: Callable[[str], tuple[str | None, str]], non_text: str, report: dict) -> object:
+    """One content block, cleaned: the same object when nothing changed, a new one otherwise.
+
+    A text block or the text of an embedded resource is checked; a block the guard cannot read
+    (image, audio, binary resource) passes or is withheld according to `non_text`.
+    """
+    kind = block.get("type") if isinstance(block, dict) else None
+    if kind == "text" and isinstance(block.get("text"), str):
+        replacement, _ = check(block["text"])
+        return block if replacement is None else {**block, "text": replacement}
+    if kind == "resource" and isinstance((block.get("resource") or {}).get("text"), str):
+        replacement, _ = check(block["resource"]["text"])
+        return block if replacement is None else {**block, "resource": {**block["resource"], "text": replacement}}
+    if non_text == "withhold":
+        report["withheld"] += 1
+        return {"type": "text", "text": WITHHELD}
+    return block
+
+
+def _clean_structured(value: object, check: Callable[[str], tuple[str | None, str]]) -> tuple[object, bool]:
+    """structuredContent with every string checked and replaced in place, so it still matches the
+    tool's output schema; and whether anything changed. Numbers, booleans and null carry no
+    instructions."""
+    changed = False
+
+    def walk(item):
+        """The item with its strings cleaned, recursively."""
+        nonlocal changed
+        if isinstance(item, str):
+            replacement, _ = check(item)
+            if replacement is not None:
+                changed = True
+                return replacement
+            return item
+        if isinstance(item, list):
+            return [walk(v) for v in item]
+        if isinstance(item, dict):
+            return {k: walk(v) for k, v in item.items()}
+        return item
+
+    return walk(value), changed
 
 
 def clean_tool_result(result: dict, flagged: Callable[[str], bool], scrub: Callable[..., dict],
@@ -48,53 +92,18 @@ def clean_tool_result(result: dict, flagged: Callable[[str], bool], scrub: Calla
             return None, "allow"
         return (outcome["text"] if outcome["decision"] == "scrubbed" else WITHHELD), outcome["decision"]
 
-    changed = False
-    new_content = []
+    new_content, changed = [], False
     for block in result.get("content") or []:
         report["blocks"] += 1
-        kind = block.get("type") if isinstance(block, dict) else None
-        if kind == "text" and isinstance(block.get("text"), str):
-            replacement, _ = check(block["text"])
-            if replacement is None:
-                new_content.append(block)
-            else:
-                new_content.append({**block, "text": replacement})
-                changed = True
-        elif kind == "resource" and isinstance((block.get("resource") or {}).get("text"), str):
-            replacement, _ = check(block["resource"]["text"])
-            if replacement is None:
-                new_content.append(block)
-            else:
-                new_content.append({**block, "resource": {**block["resource"], "text": replacement}})
-                changed = True
-        elif non_text == "withhold":
-            new_content.append({"type": "text", "text": WITHHELD})
-            report["withheld"] += 1
-            changed = True
-        else:
-            new_content.append(block)
+        cleaned = _clean_block(block, check, non_text, report)
+        new_content.append(cleaned)
+        changed |= cleaned is not block
 
     new_result = dict(result)
     if "content" in result:
         new_result["content"] = new_content
     if result.get("structuredContent") is not None:
-        structured_changed = False
-
-        def walk(value):
-            nonlocal structured_changed
-            if isinstance(value, str):
-                replacement, _ = check(value)
-                if replacement is not None:
-                    structured_changed = True
-                    return replacement
-                return value
-            if isinstance(value, list):
-                return [walk(v) for v in value]
-            if isinstance(value, dict):
-                return {k: walk(v) for k, v in value.items()}
-            return value  # numbers, booleans, null carry no instructions
-
-        new_structured = walk(result["structuredContent"])
+        new_structured, structured_changed = _clean_structured(result["structuredContent"], check)
         report["structured"] = "scrubbed" if structured_changed else "allow"
         if structured_changed:
             new_result["structuredContent"] = new_structured
