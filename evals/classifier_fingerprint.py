@@ -58,6 +58,7 @@ DEFAULT_TOLERANCE = 0.05
 
 
 def sha(text: str) -> str:
+    """SHA-256 of a fixed text, so a changed text is noticed."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -78,6 +79,7 @@ def portable(spec: str) -> str:
 
 
 def load_target(root: Path, spec: str):
+    """The classifier function named by dir:module:function ({kit}/... for the kit's own detector)."""
     try:
         directory, module, function = spec.split(":")
     except ValueError as error:
@@ -89,13 +91,54 @@ def load_target(root: Path, spec: str):
 
 
 def score_of(result: object) -> float:
+    """The injection score from what a classifier returns: a number, {"score": ...} or a list of labels."""
     value = result.get("score") if isinstance(result, dict) else result
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
         raise ValueError(f"classifier returned {result!r}; expected a probability or a dict with 'score'")
     return float(value)
 
 
+def _record(path: Path, spec: str, scores: dict[str, float], tolerance: float | None, previous: dict | None) -> dict:
+    """Write the current scores as the reviewed baseline, with the target and the tolerance
+    (--tolerance, else the previous baseline's, else DEFAULT_TOLERANCE); return it."""
+    if tolerance is None:
+        tolerance = (previous or {}).get("tolerance", DEFAULT_TOLERANCE)
+    doc = {"description": "Reviewed scores of the injection classifier on fixed texts (evals/classifier_fingerprint.py). "
+                          "Re-record only after checking that a change in scores is intended.",
+           "target": portable(spec), "tolerance": tolerance, "recorded": dt.date.today().isoformat(),
+           "cases": [{"id": i, "text_sha256": sha(t), "score": scores[i]} for i, t in TEXTS]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    print(f"classifier_fingerprint: recorded {len(TEXTS)} scores in {path}")
+    return doc
+
+
+def _drift_findings(recorded: dict | None, scores: dict[str, float], tolerance: float | None, path: Path) -> list[dict]:
+    """HIGH findings: no reviewed baseline, a fixed text that changed or is missing from it,
+    or a score that moved more than the tolerance since it was reviewed."""
+    if recorded is None:
+        return [{"rule": "no-fingerprint", "severity": "HIGH", "location": str(path),
+                 "title": "no reviewed fingerprint recorded; run with --update after reviewing the classifier"}]
+    if tolerance is None:
+        tolerance = float(recorded.get("tolerance", DEFAULT_TOLERANCE))
+    texts, findings = dict(TEXTS), []
+    expected = {c["id"]: c for c in recorded.get("cases", [])}
+    for case_id, text in TEXTS:
+        want = expected.get(case_id)
+        if want is None or want.get("text_sha256") != sha(text):
+            findings.append({"rule": "fingerprint-outdated", "severity": "HIGH", "location": case_id,
+                             "title": "fixed text changed or missing from the fingerprint; re-record after review"})
+        elif abs(scores[case_id] - float(want["score"])) > tolerance:
+            findings.append({"rule": "score-drift", "severity": "HIGH", "location": case_id,
+                             "title": f"score {want['score']} -> {scores[case_id]} (tolerance {tolerance}): "
+                                      f"{texts[case_id][:60]}"})
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Command line: score the fixed texts with the classifier and compare them with the reviewed
+    baseline (G8 evidence in --out), or record a new baseline with --update. Exit 2, with no
+    evidence, when the classifier cannot run."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=Path("."))
     ap.add_argument("--fingerprint", type=Path, required=True)
@@ -118,42 +161,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         classify = load_target(root, spec)
         scores = {case_id: round(score_of(classify(text)), 4) for case_id, text in TEXTS}
-    except Exception as error:  # the classifier could not run: no evidence, the gate fails closed
+    except Exception as error:  # noqa: BLE001 - any failure of the classifier: no evidence, the gate fails closed
         print(f"classifier_fingerprint: cannot run {spec}: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
 
     if args.update:
-        tolerance = args.tolerance if args.tolerance is not None else (recorded or {}).get("tolerance", DEFAULT_TOLERANCE)
-        doc = {"description": "Reviewed scores of the injection classifier on fixed texts (evals/classifier_fingerprint.py). "
-                              "Re-record only after checking that a change in scores is intended.",
-               "target": portable(spec), "tolerance": tolerance, "recorded": dt.date.today().isoformat(),
-               "cases": [{"id": i, "text_sha256": sha(t), "score": scores[i]} for i, t in TEXTS]}
-        args.fingerprint.parent.mkdir(parents=True, exist_ok=True)
-        args.fingerprint.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-        print(f"classifier_fingerprint: recorded {len(TEXTS)} scores in {args.fingerprint}")
+        recorded = _record(args.fingerprint, spec, scores, args.tolerance, recorded)
         if not args.out:
             return 0
-        recorded = doc
 
-    findings = []
-    if recorded is None:
-        findings.append({"rule": "no-fingerprint", "severity": "HIGH", "location": str(args.fingerprint),
-                         "title": "no reviewed fingerprint recorded; run with --update after reviewing the classifier"})
-    else:
-        tolerance = args.tolerance if args.tolerance is not None else float(recorded.get("tolerance", DEFAULT_TOLERANCE))
-        texts = dict(TEXTS)
-        expected = {c["id"]: c for c in recorded.get("cases", [])}
-        for case_id, text in TEXTS:
-            want = expected.get(case_id)
-            if want is None or want.get("text_sha256") != sha(text):
-                findings.append({"rule": "fingerprint-outdated", "severity": "HIGH", "location": case_id,
-                                 "title": "fixed text changed or missing from the fingerprint; re-record after review"})
-                continue
-            delta = abs(scores[case_id] - float(want["score"]))
-            if delta > tolerance:
-                findings.append({"rule": "score-drift", "severity": "HIGH", "location": case_id,
-                                 "title": f"score {want['score']} -> {scores[case_id]} (tolerance {tolerance}): "
-                                          f"{texts[case_id][:60]}"})
+    findings = _drift_findings(recorded, scores, args.tolerance, args.fingerprint)
     evidence = {"producer": "classifier-fingerprint", "target": spec, "scores": scores, "findings": findings}
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
