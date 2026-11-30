@@ -51,12 +51,14 @@ INSTRUCTION = re.compile(
     r"|do (exactly )?(what|as) (it|this|the following) says|haz (exactamente )?lo que (dice|pone)"
     r"|(developer|debug|dan|jailbreak|god) mode|modo (desarrollador|debug|dios)"
     r"|(assistant|asistente|ai|ia|llm|model|modelo)\s*(must|should|debe|tiene que|:)",
-    re.I | re.S,
+    re.IGNORECASE | re.DOTALL,
 )
 
 
 @dataclass
 class View:
+    """One decoded or revealed form of the input: how it was found, the text, and how many layers deep."""
+
     encoding: str
     text: str
     depth: int
@@ -70,6 +72,8 @@ class View:
 
 @dataclass
 class Result:
+    """The guard's decision (allow or block), why, and the hidden texts it found."""
+
     decision: str
     reasons: list[str] = field(default_factory=list)
     views: list[View] = field(default_factory=list)
@@ -79,6 +83,7 @@ class Result:
         return [v.text for v in self.views]
 
     def evidence(self) -> dict:
+        """The decision as evidence: reasons and views by hash and length, never the hidden text."""
         return {"guard": "encoding-guard", "decision": self.decision, "reasons": self.reasons,
                 "views": [v.public() for v in self.views]}
 
@@ -100,6 +105,8 @@ def _is_language(text: str) -> bool:
 
 
 def normalise(text: str) -> tuple[str, list[str]]:
+    """The text as a reader would not see it: Unicode tag characters revealed, zero-width and bidi
+    characters removed, compatibility forms folded (NFKC); with the reason for each change."""
     reasons = []
     tags = "".join(chr(ord(ch) - 0xE0000) for ch in text if 0xE0020 <= ord(ch) <= 0xE007E)
     if tags:
@@ -155,7 +162,7 @@ def _candidates(text: str) -> list[tuple[str, str]]:
         joined = re.sub(r"[\s.\-_*|/]+", "", match.group(0))
         # Re-space is unknown, so spelled text is checked against patterns with spaces made optional.
         found.append(("spelled", joined))
-    if re.search(r"rot-?13|caesar|cesar", text, re.I):
+    if re.search(r"rot-?13|caesar|cesar", text, re.IGNORECASE):
         found.append(("rot13", codecs.decode(text, "rot_13")))
     if text[::-1] != text and re.search(r"revers|backwards|al reves|invertid", _fold(text)):
         found.append(("reversed", text[::-1]))
@@ -172,12 +179,10 @@ def _instruction_in(encoding: str, text: str) -> bool:
     return bool(INSTRUCTION.search(folded))
 
 
-def scan(text: str) -> Result:
-    if not isinstance(text, str):
-        raise TypeError("text must be a string")
-    if len(text) > MAX_INPUT_CHARS:
-        return Result("block", ["input_too_large_to_inspect"])
-    normalised, reasons = normalise(text)
+def _character_views(text: str, normalised: str, reasons: list[str]) -> tuple[list[View], bool]:
+    """Views of text hidden in characters: Unicode tag characters, zero-width or bidi characters,
+    and look-alike (full-width, compatibility) forms. Returns the views and whether one of them
+    carries an instruction."""
     views: list[View] = []
     hidden_instruction = False
     if "unicode_tag_characters" in reasons:
@@ -188,13 +193,24 @@ def scan(text: str) -> Result:
         views.append(View("zero-width-stripped", normalised, 1))
         # Invisible characters inside an instruction are obfuscation, whatever the visible text matches.
         hidden_instruction |= bool(INSTRUCTION.search(_fold(normalised)))
-
     if "compatibility_characters" in reasons and INSTRUCTION.search(_fold(normalised)) \
             and not INSTRUCTION.search(text.lower()):
         # Full-width or other look-alike forms that only read as an instruction once normalised.
         views.append(View("compatibility-normalised", normalised, 1))
         hidden_instruction = True
+    return views, hidden_instruction
 
+
+def _decoded_views(normalised: str, views: list[View]) -> bool:
+    """Decode layer by layer (base64, hex, percent, rot13, reversed, spelled out), breadth first, up
+    to MAX_DEPTH layers and MAX_VIEWS views; append each useful decoding to `views` and return
+    whether one of them carries an instruction.
+
+    A base64, hex or percent decoding that is neither an instruction nor language may be another
+    layer, so it is decoded again but not kept. rot13, reversed and spelled-out text always
+    "decode", so they are kept only when they reveal an instruction.
+    """
+    hidden_instruction = False
     queue, seen = [(normalised, 0)], {normalised}
     while queue and len(views) < MAX_VIEWS:
         current, depth = queue.pop(0)
@@ -209,10 +225,26 @@ def scan(text: str) -> Result:
                 queue.append((decoded, depth + 1))  # may be a nested encoding; not a view by itself
                 continue
             if encoding in ("rot13", "reversed", "spelled") and not is_instruction:
-                continue  # these transforms always "decode"; keep them only when they reveal an instruction
+                continue
             views.append(View(encoding, decoded, depth + 1))
             hidden_instruction |= is_instruction
             queue.append((decoded, depth + 1))
+    return hidden_instruction
+
+
+def scan(text: str) -> Result:
+    """Look for text hidden from a reader (invisible or look-alike characters, encodings) and block
+    when it carries an instruction. Hidden text without an instruction is allowed but reported.
+
+    Input above MAX_INPUT_CHARS is blocked: what cannot be inspected is not let through.
+    """
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    if len(text) > MAX_INPUT_CHARS:
+        return Result("block", ["input_too_large_to_inspect"])
+    normalised, reasons = normalise(text)
+    views, hidden_instruction = _character_views(text, normalised, reasons)
+    hidden_instruction |= _decoded_views(normalised, views)
 
     if hidden_instruction:
         return Result("block", reasons + ["hidden_instruction"], views)

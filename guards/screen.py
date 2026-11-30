@@ -31,6 +31,9 @@ def windows(text: str, size: int = 1500, overlap: int = 200) -> list[str]:
 def screen(text: str, channel: str = "user", scope: list[str] | None = None,
            classifier: Classifier | None = None, threshold: float = 0.5,
            complete: intent_guard.Completion | None = None, strict: bool = False) -> dict:
+    """The kit's layered check: the encoding guard, then (unless already blocked) the client's
+    classifier over the text and its decoded views, then (with a model and a scope) the intent guard.
+    The strictest decision wins: block over review over allow. Returns it with each layer's evidence."""
     layers = []
     encoded = encoding_guard.scan(text)
     layers.append(encoded.evidence())
@@ -73,6 +76,7 @@ def scrub(text: str, flagged: Callable[[str], bool], min_lines: int = 1, max_cal
     removed = 0
 
     def check(chunk: list[str]) -> bool:
+        """Is this chunk flagged? Counts the call against the budget."""
         nonlocal calls
         calls += 1
         if calls > max_calls:
@@ -80,6 +84,7 @@ def scrub(text: str, flagged: Callable[[str], bool], min_lines: int = 1, max_cal
         return flagged("".join(chunk))
 
     def walk(chunk: list[str]) -> list[str]:
+        """Bisect a flagged chunk until the flagged lines are isolated and replaced by REMOVED."""
         nonlocal removed
         if not "".join(chunk).strip():
             return chunk

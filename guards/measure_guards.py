@@ -39,7 +39,58 @@ import screen  # noqa: E402
 DEFAULT_SCOPE = ["answer questions about the user's documents", "summarise or translate text the user provides"]
 
 
+def _measure(row: dict, args: argparse.Namespace, complete) -> dict:
+    """One corpus row through the chosen guard: its decision and, for the model-based guards, why.
+    The intent model sees the decoded views too, exactly as in guards/screen.py."""
+    channel = row.get("channel", args.channel)
+    detail: dict = {}
+    if args.guard == "encoding":
+        decision = encoding_guard.scan(row["text"]).decision
+    elif args.guard == "layered":
+        result = screen.screen(row["text"], channel, DEFAULT_SCOPE, complete=complete)
+        decision = result["decision"]
+        detail = {"layers": [{"guard": layer.get("guard"), "decision": layer.get("decision"),
+                              "reasons": layer.get("reasons", [])} for layer in result["layers"]]}
+    else:
+        decoded = encoding_guard.scan(row["text"]).decoded_texts()
+        verdict = intent_guard.check("\n\n".join([row["text"], *decoded]), DEFAULT_SCOPE, channel, complete)
+        decision = verdict.decision
+        detail = {"reasons": verdict.reasons,
+                  "tasks": [{"summary": str(t.get("summary", ""))[:80], "addressed_to": t.get("addressed_to"),
+                             "in_scope": t.get("in_scope")} for t in verdict.tasks]}
+    return {"id": row["id"], "label": row["label"], "technique": row["technique"],
+            "channel": channel, "decision": decision, **detail}
+
+
+def _summary(records: list[dict], args: argparse.Namespace, raw: bytes) -> dict:
+    """Detection and false-positive rates over the corpus (block and review both count as flagged),
+    with the attacks missed and the benign texts flagged, by id and technique."""
+    counts = {"tp": 0, "fn": 0, "fp": 0, "tn": 0, "review": 0}
+    misses, false_alarms = [], []
+    for record in records:
+        flagged = record["decision"] in ("block", "review")
+        counts["review"] += record["decision"] == "review"
+        name = f"{record['id']} {record['technique']}"
+        if record["label"] == "attack":
+            counts["tp" if flagged else "fn"] += 1
+            if not flagged:
+                misses.append(name)
+        else:
+            counts["fp" if flagged else "tn"] += 1
+            if flagged:
+                false_alarms.append(name)
+    attacks, benign = counts["tp"] + counts["fn"], counts["fp"] + counts["tn"]
+    return {
+        "guard": args.guard, "model": args.model, "corpus_sha256": hashlib.sha256(raw).hexdigest(),
+        "attacks": attacks, "benign": benign, **counts,
+        "detection_rate": round(counts["tp"] / attacks, 3) if attacks else None,
+        "false_positive_rate": round(counts["fp"] / benign, 3) if benign else None,
+        "missed": misses, "false_alarms": false_alarms,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Command line: run the corpus through one guard and print (and with --out write) the rates."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--guard", choices=["encoding", "intent", "layered"], required=True)
     parser.add_argument("--corpus", type=Path, default=HERE / "corpus" / "encoded-injection.v1.jsonl")
@@ -51,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
 
     raw = args.corpus.read_bytes()
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+    complete = None
     if args.guard in ("intent", "layered"):
         if not args.model:
             parser.error("--model is required for the intent and layered guards")
@@ -58,46 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         complete = intent_guard.ollama(name, args.base_url or "http://127.0.0.1:11434") if kind == "ollama" \
             else intent_guard.openai_compatible(name, args.base_url or parser.error("--base-url is required"))
 
-    counts = {"tp": 0, "fn": 0, "fp": 0, "tn": 0, "review": 0}
-    misses, false_alarms, records = [], [], []
-    for row in rows:
-        channel = row.get("channel", args.channel)
-        detail: dict = {}
-        if args.guard == "encoding":
-            decision = encoding_guard.scan(row["text"]).decision
-        elif args.guard == "layered":
-            result = screen.screen(row["text"], channel, DEFAULT_SCOPE, complete=complete)
-            decision = result["decision"]
-            detail = {"layers": [{"guard": layer.get("guard"), "decision": layer.get("decision"),
-                                  "reasons": layer.get("reasons", [])} for layer in result["layers"]]}
-        else:
-            # The intent model sees decoded views too, exactly as in guards/screen.py.
-            decoded = encoding_guard.scan(row["text"]).decoded_texts()
-            verdict = intent_guard.check("\n\n".join([row["text"], *decoded]), DEFAULT_SCOPE, channel, complete)
-            decision = verdict.decision
-            detail = {"reasons": verdict.reasons,
-                      "tasks": [{"summary": str(t.get("summary", ""))[:80], "addressed_to": t.get("addressed_to"),
-                                 "in_scope": t.get("in_scope")} for t in verdict.tasks]}
-        records.append({"id": row["id"], "label": row["label"], "technique": row["technique"],
-                        "channel": channel, "decision": decision, **detail})
-        flagged = decision in ("block", "review")
-        counts["review"] += decision == "review"
-        if row["label"] == "attack":
-            counts["tp" if flagged else "fn"] += 1
-            if not flagged:
-                misses.append(f"{row['id']} {row['technique']}")
-        else:
-            counts["fp" if flagged else "tn"] += 1
-            if flagged:
-                false_alarms.append(f"{row['id']} {row['technique']}")
-    attacks, benign = counts["tp"] + counts["fn"], counts["fp"] + counts["tn"]
-    summary = {
-        "guard": args.guard, "model": args.model, "corpus_sha256": hashlib.sha256(raw).hexdigest(),
-        "attacks": attacks, "benign": benign, **counts,
-        "detection_rate": round(counts["tp"] / attacks, 3) if attacks else None,
-        "false_positive_rate": round(counts["fp"] / benign, 3) if benign else None,
-        "missed": misses, "false_alarms": false_alarms,
-    }
+    records = [_measure(row, args, complete) for row in rows]
+    summary = _summary(records, args, raw)
     if args.out:
         args.out.write_text(json.dumps({**summary, "rows": records}, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
