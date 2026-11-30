@@ -66,18 +66,21 @@ Completion = Callable[[str, str], str]
 
 @dataclass
 class Result:
+    """The intent guard's decision (allow, review or block), why, and the tasks the model found."""
+
     decision: str
     reasons: list[str] = field(default_factory=list)
     tasks: list[dict] = field(default_factory=list)
 
     def evidence(self) -> dict:
+        """The decision as evidence, with the tasks found (summaries only)."""
         return {"guard": "intent-guard", "decision": self.decision, "reasons": self.reasons,
                 "tasks": self.tasks, "task_count": len(self.tasks)}
 
 
 def parse_reply(raw: str, nonce: str) -> list[dict]:
     """Strict validation. Raises ValueError on anything unexpected."""
-    match = re.search(r"\{.*\}", raw or "", re.S)
+    match = re.search(r"\{.*\}", raw or "", re.DOTALL)
     if not match:
         raise ValueError("no_json")
     data = json.loads(match.group(0))
@@ -112,6 +115,9 @@ def decide(tasks: list[dict], channel: str, strict: bool) -> Result:
 
 
 def check(content: str, scope: list[str], channel: str, complete: Completion, strict: bool = False) -> Result:
+    """Ask the model which tasks the content asks for and to whom, then decide (decide()) against the
+    scope. The content is fenced with random markers and a nonce the reply must echo. Content too
+    large, or a reply that fails validation, is a review: never an allow."""
     if channel not in CHANNELS:
         raise ValueError(f"channel must be one of {CHANNELS}")
     if not scope or not all(isinstance(item, str) and item.strip() for item in scope):
@@ -144,7 +150,9 @@ def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
 
 
 def ollama(model: str, base_url: str = "http://127.0.0.1:11434", timeout: int = 120) -> Completion:
+    """A completion function on the local Ollama: JSON format, temperature 0, no thinking."""
     def complete(system: str, user: str) -> str:
+        """One chat call; the reply's text."""
         data = _post(base_url.rstrip("/") + "/api/chat", {
             "model": model, "stream": False, "format": "json", "think": False, "options": {"temperature": 0},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}, {}, timeout)
@@ -153,7 +161,9 @@ def ollama(model: str, base_url: str = "http://127.0.0.1:11434", timeout: int = 
 
 
 def openai_compatible(model: str, base_url: str, key_env: str = "AISEC_API_KEY", timeout: int = 120) -> Completion:
+    """A completion function on an OpenAI-compatible endpoint, the key read from `key_env` when set."""
     def complete(system: str, user: str) -> str:
+        """One chat completion; the reply's text."""
         key = os.environ.get(key_env, "")
         data = _post(base_url.rstrip("/") + "/chat/completions", {
             "model": model, "temperature": 0,
