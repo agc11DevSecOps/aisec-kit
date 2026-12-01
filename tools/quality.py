@@ -169,6 +169,7 @@ def missed_targets(result: dict) -> list[str]:
 def markdown(result: dict) -> str:
     """A short report for a person: the four numbers against their targets, then the worst cases."""
     def shown(key: str) -> str:
+        """The value as text, or "not run" when that measure was skipped."""
         return "not run" if result.get(key) is None else str(result[key])
     lines = ["## Code quality (kit's own code)", "",
              "| Measure | Value | Target |", "| --- | --- | --- |",
@@ -205,6 +206,8 @@ def measure(root: Path = KIT) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: measure, print the report (and --summary/--out), and with --enforce exit 1
+    when a target is missed."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--enforce", action="store_true", help="exit 1 when a target is missed")
     ap.add_argument("--summary", type=Path, help="append the Markdown report to this file (e.g. $GITHUB_STEP_SUMMARY)")

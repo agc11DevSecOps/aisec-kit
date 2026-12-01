@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import contextlib
+import io
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -120,6 +123,43 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue((KIT / gateway[key]).is_file(), gateway[key])
         manifest = json.loads((KIT / ".aisec/agents.manifest.json").read_text(encoding="utf-8"))
         self.assertTrue(manifest["agents"][0]["sessions"])
+
+
+class SpdxToolTests(unittest.TestCase):
+    """tools/spdx_headers.py on a small tree: what it finds, what it adds and what it never touches."""
+
+    def setUp(self) -> None:
+        import spdx_headers
+        self.tool = spdx_headers
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        files = {"a.py": "print(1)\n", "b.sh": "#!/bin/sh\necho hi\n", "ok.py": "\n".join(spdx_headers.HEADER) + "\nx = 1\n",
+                 "rules/sast/gitlab/r.yml": "rules: []\n", "m_pb2.py": "x = 1\n", "reports/out.py": "x = 1\n",
+                 "notes.txt": "not code\n"}
+        for rel, text in files.items():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text(text, encoding="utf-8")
+
+    def run_tool(self, mode: str) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = self.tool.main([mode, "--root", str(self.root)])
+        return code, err.getvalue()
+
+    def test_check_lists_only_own_files_without_the_header(self) -> None:
+        code, err = self.run_tool("--check")
+        self.assertEqual(code, 1)
+        self.assertEqual(sorted(line.rsplit(" ", 1)[-1] for line in err.splitlines()), ["a.py", "b.sh"])
+
+    def test_apply_adds_the_header_after_a_shebang_and_leaves_third_party_alone(self) -> None:
+        self.assertEqual(self.run_tool("--apply")[0], 0)
+        script = (self.root / "b.sh").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(script[0], "#!/bin/sh")
+        self.assertEqual(script[1:3], self.tool.HEADER)
+        self.assertEqual((self.root / "m_pb2.py").read_text(encoding="utf-8"), "x = 1\n")
+        self.assertEqual((self.root / "rules/sast/gitlab/r.yml").read_text(encoding="utf-8"), "rules: []\n")
+        self.assertEqual(self.run_tool("--check"), (0, ""))
 
 
 if __name__ == "__main__":

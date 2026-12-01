@@ -15,6 +15,8 @@ from .server import Guard, flagger_from_config, load_guards, serve
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: load the config and the kit's guards, serve until SIGINT or SIGTERM, then stop
+    gracefully (5 s for calls in flight)."""
     ap = argparse.ArgumentParser(prog="aisec_guard", description=__doc__)
     ap.add_argument("--config", required=True, help="JSON configuration file")
     ap.add_argument("--listen", default=None, help="host:port (default: config 'listen' or 127.0.0.1:9001)")

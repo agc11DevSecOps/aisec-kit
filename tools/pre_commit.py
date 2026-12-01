@@ -31,6 +31,7 @@ KIT = Path(__file__).resolve().parents[1]
 
 
 def run(label: str, cmd: list[str], cwd: Path) -> bool:
+    """Run one check; on failure print only the lines that explain it. True when it passed."""
     print(f"aisec pre-commit: {label}...", flush=True)
     done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
     if done.returncode == 0:
@@ -65,6 +66,7 @@ def checks_for(root: Path) -> list[tuple[str, list[str]]]:
 
 
 def main() -> int:
+    """The hook: run checks_for() in order and refuse the commit at the first that fails."""
     root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                                check=True).stdout.strip())
     checks = checks_for(root)
