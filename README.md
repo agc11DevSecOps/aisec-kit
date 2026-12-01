@@ -91,7 +91,7 @@ Exit codes: `0` all blocking gates passed, `1` a blocking gate failed, `2` inval
 ## Onboarding a repository
 
 1. Copy `examples/dot-aisec/` to `<repo>/.aisec/` and declare its agents in `agents.manifest.json`.
-2. Run the `pr` stage once. Triage findings: fix, exclude intentionally vulnerable fixtures by path in `.aisec/policy.json`, audit secret false positives with `detect-secrets audit .secrets.baseline`, or record an expiring exception.
+2. Run the `pr` stage once. Triage findings: fix, exclude intentionally vulnerable fixtures by path in `.aisec/policy.json`, audit secret false positives with `detect-secrets audit .secrets.baseline` (on a repository with history, start in ratchet mode: docs/QUICKSTART.md), or record an expiring exception.
 3. Copy the server hashes printed in `reports/aisec/mcp-guard.json` into `mcp.allowlist.json` after reviewing each server.
 4. List prompts, skills and tool descriptors in `reviewed_artifacts.json` and pin them.
 5. Add the adapter for your CI and pin the kit by commit SHA.
