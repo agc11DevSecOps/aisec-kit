@@ -21,8 +21,9 @@ aisec-kit is maintained by Alberto Galán (Neocupsec). Thank you for helping. Fi
    gets its line in docs/INVENTORY.md (what it is for, what uses it, what tests it):
    `tests/test_inventory.py` fails on a file nobody listed.
 
-Before a pull request, `python tools/quality.py` reports test coverage, docstrings, complexity per
-function and lint on the kit's own code (install `requirements-dev-lock.txt` first); CI shows the same
-report on every pull request.
+Before a pull request, `python tools/quality.py --enforce` checks test coverage (at least 85%),
+docstrings (100%), complexity per function (at most 15) and lint (ruff, 0) on the kit's own code
+(install `requirements-dev-lock.txt` first). CI runs the same check on every pull request and fails
+when a change lowers any of them.
 
 Security problems: see SECURITY.md, not the issue tracker.

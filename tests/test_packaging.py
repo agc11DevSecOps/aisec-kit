@@ -73,7 +73,15 @@ class PackagingTests(unittest.TestCase):
         gates = ci["jobs"]["gates"]
         self.assertEqual(gates["uses"], "$/.github/workflows/aisec-kit.yml")
         self.assertEqual(gates["with"]["kit_path"], ".")
-        self.assertIn("unittest discover -s tests", ci["jobs"]["tests"]["steps"][-1]["run"])
+        runs = [step.get("run", "") for step in ci["jobs"]["tests"]["steps"]]
+        self.assertTrue(any("unittest discover -s tests" in run for run in runs))
+
+    def test_ci_keeps_the_code_quality_targets(self) -> None:
+        # Every target in tools/quality.py is met; --enforce makes a change that lowers one fail.
+        ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        runs = [step.get("run", "") for step in ci["jobs"]["tests"]["steps"]]
+        self.assertTrue(any("tools/quality.py --enforce" in run for run in runs))
+        self.assertTrue(any("requirements-dev-lock.txt" in run for run in runs))
 
     def test_every_test_suite_of_the_kit_runs_in_ci(self) -> None:
         # Each folder that holds tests has a CI job that runs it; a suite nobody runs is a
