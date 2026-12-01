@@ -682,10 +682,16 @@ def _applies(gate: dict, stage: str | None, profiles: set[str] | None) -> bool:
                                                      and not set(gate["profiles"]) & profiles)
 
 
+def utc_today() -> dt.date:
+    """Today in UTC. Expiry dates are compared with this, so a laptop and a CI runner in another
+    time zone agree on whether an exception or a disabled gate is still in force."""
+    return dt.datetime.now(dt.UTC).date()
+
+
 def accepted_risks(policy: dict, reference: dict, stage: str | None, profiles: set[str] | None = None,
                    today: dt.date | None = None) -> list[GateResult]:
     """One visible, non-blocking row per disabled gate still in force: the risk is on the record."""
-    today = today or dt.date.today()
+    today = today or utc_today()
     gates = {g["id"]: g for g in reference["gates"]}
     results = []
     for entry in policy.get("disabled_gates", []):
@@ -708,7 +714,7 @@ def gates_missing_from(policy: dict, reference: dict, stage: str | None,
     versions would silently never run there. Each one blocks until it is copied in or listed
     under disabled_gates with a reason.
     """
-    today = today or dt.date.today()
+    today = today or utc_today()
     expired = {d["id"]: d["expires"] for d in policy.get("disabled_gates", [])
                if dt.date.fromisoformat(d["expires"]) < today}
     own = {g["id"] for g in policy["gates"]} | {d["id"] for d in policy.get("disabled_gates", [])} - set(expired)
@@ -908,7 +914,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         policy = load_policy(args.policy)
         exceptions = load_exceptions(args.exceptions)
-        today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+        today = dt.date.fromisoformat(args.today) if args.today else utc_today()
     except (PolicyError, ValueError) as error:
         print(f"gate configuration error: {error}", file=sys.stderr)
         return 2

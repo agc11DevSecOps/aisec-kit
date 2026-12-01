@@ -105,7 +105,7 @@ def _record(path: Path, spec: str, scores: dict[str, float], tolerance: float | 
         tolerance = (previous or {}).get("tolerance", DEFAULT_TOLERANCE)
     doc = {"description": "Reviewed scores of the injection classifier on fixed texts (evals/classifier_fingerprint.py). "
                           "Re-record only after checking that a change in scores is intended.",
-           "target": portable(spec), "tolerance": tolerance, "recorded": dt.date.today().isoformat(),
+           "target": portable(spec), "tolerance": tolerance, "recorded": dt.datetime.now(dt.UTC).date().isoformat(),
            "cases": [{"id": i, "text_sha256": sha(t), "score": scores[i]} for i, t in TEXTS]}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

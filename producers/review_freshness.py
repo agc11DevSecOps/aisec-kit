@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--today")
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+    today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(dt.UTC).date()  # UTC, as the gates
     report = evaluate(root, json.loads(args.config.read_text(encoding="utf-8")), today)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

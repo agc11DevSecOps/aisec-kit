@@ -14,6 +14,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
@@ -532,3 +533,32 @@ class SarifLocationTests(unittest.TestCase):
         data = {"runs": [{"tool": {"driver": {"name": "zizmor"}},
                           "results": [{"ruleId": "x", "level": "error", "locations": [{}]}]}]}
         self.assertEqual(ge.parse_sarif(data, {})[0].location, "?")
+
+
+class UtcDateTests(unittest.TestCase):
+    """Expiry dates are read in UTC: a laptop in New York at 23:30 and a CI runner (UTC, already
+    the next day) must agree on whether an exception or a disabled gate is still in force."""
+
+    class _Clock:
+        """Stands in for the datetime module at 23:30 on 30 November in New York (04:30 UTC, 1 December)."""
+        UTC = dt.UTC
+        date = dt.date
+
+        class datetime:  # same name as the class it stands in for
+            @staticmethod
+            def now(tz=None):
+                if tz is None:  # local time, which the kit must not use
+                    return dt.datetime(2026, 11, 30, 23, 30)
+                return dt.datetime(2026, 12, 1, 4, 30, tzinfo=dt.UTC).astimezone(tz)
+
+    def test_today_is_the_utc_date_not_the_local_one(self) -> None:
+        with mock.patch.object(ge, "dt", self._Clock):
+            self.assertEqual(ge.utc_today(), dt.date(2026, 12, 1))
+
+    def test_a_disabled_gate_expiring_on_the_local_date_has_expired_in_utc(self) -> None:
+        policy = {"gates": [], "disabled_gates": [{"id": "G1", "reason": "r", "owner": "a", "approved_by": "b",
+                                                  "expires": "2026-11-30"}]}
+        reference = {"gates": [{"id": "G1", "stage": "pr", "mode": "enforce", "evidence": "e"}]}
+        with mock.patch.object(ge, "dt", self._Clock):
+            self.assertEqual(ge.accepted_risks(policy, reference, "pr"), [])
+        self.assertEqual(len(ge.accepted_risks(policy, reference, "pr", today=dt.date(2026, 11, 30))), 1)
