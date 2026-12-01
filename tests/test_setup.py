@@ -291,6 +291,16 @@ class StepTimeoutTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertFalse(running(child), "the step's child outlived the timeout")
 
+    def test_a_time_limit_can_come_from_a_variable(self) -> None:
+        # G1's full scan gets hours on a schedule and minutes on a pull request.
+        step = self.step("import time; time.sleep(60)", timeout_seconds="{secrets_timeout}")
+        started = time.monotonic()
+        self.assertEqual(aisec.run_step(step, self.dir, {"secrets_timeout": "1"})["status"], "timeout")
+        self.assertLess(time.monotonic() - started, 15)
+        for bad in ("", "0", "ten", "-5"):
+            with self.assertRaises(aisec.ConfigError):
+                aisec._timeout_seconds({"id": "s", "timeout_seconds": "{t}"}, {"t": bad})
+
     def test_network_step_is_retried_once_and_says_who_was_slow(self) -> None:
         counter = self.dir / "tries"
         step = self.step(f"""

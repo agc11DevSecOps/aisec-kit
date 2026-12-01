@@ -243,6 +243,15 @@ def run_bounded(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
+def _timeout_seconds(step: dict, variables: dict[str, str]) -> int:
+    """The step's time limit in seconds (900 by default). It may be a variable, such as
+    "{secrets_timeout}", so a scheduled full scan can be given hours and a pull request minutes."""
+    value = substitute(str(step.get("timeout_seconds", 900)), variables)
+    if not value.isdigit() or int(value) < 1:
+        raise ConfigError(f"step {step['id']}: timeout_seconds must be a positive whole number, not {value!r}")
+    return int(value)
+
+
 def _attempt(step: dict, argv: list[str], root: Path, env: dict[str, str], evidence: Path,
              started: float, record: dict) -> subprocess.CompletedProcess | dict:
     """Run the step's tool, with the retries a network step is allowed.
@@ -298,6 +307,7 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
         return {**record, "status": "tool_missing", "detail": f"{argv[0]} is not installed"}
     env = scrubbed_env(bool(step.get("needs_api_key")))
     env.update({key: substitute(value, variables) for key, value in step.get("env", {}).items()})
+    step = {**step, "timeout_seconds": _timeout_seconds(step, variables)}
     started = time.time()
     completed = _attempt(step, argv, root, env, evidence, started, record)
     if isinstance(completed, dict):
@@ -471,6 +481,8 @@ def main(argv: list[str] | None = None) -> int:
         profiles = _profiles(args.profiles, local, config)
         today = dt.date.fromisoformat(args.today) if args.today else gate_engine.utc_today()
         steps = select_steps(config, args.stage, profiles, root, variables)
+        for step in steps:
+            _timeout_seconds(step, variables)  # a bad limit is a config error before anything runs
     except (ConfigError, gate_engine.PolicyError, ValueError) as error:
         print(f"aisec configuration error: {error}", file=sys.stderr)
         return 2

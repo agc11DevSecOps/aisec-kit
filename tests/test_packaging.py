@@ -68,6 +68,16 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("Signed-off-by", ci["jobs"]["dco"]["steps"][-1]["run"])
         self.assertEqual(ci["permissions"], {"contents": "read"})
 
+    def test_pull_requests_scan_their_changes_and_other_events_the_whole_repository(self) -> None:
+        flow = yaml.safe_load((KIT / ".github/workflows/aisec-kit.yml").read_text(encoding="utf-8"))
+        job = flow["jobs"]["pr-gates"]
+        checkout = next(s for s in job["steps"] if s.get("name") == "Check out the repository under test")
+        self.assertEqual(checkout["with"]["fetch-depth"], 2)  # HEAD^1 of the merge commit is the base
+        run = next(s for s in job["steps"] if s.get("name") == "Produce evidence and evaluate gates")["run"]
+        self.assertIn('changed_since=HEAD^1', run)
+        self.assertIn("secrets_timeout=", run)
+        self.assertIn("pull_request", job["timeout-minutes"])
+
     def test_ci_runs_the_kit_on_itself_through_the_reusable_workflow(self) -> None:
         ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         gates = ci["jobs"]["gates"]

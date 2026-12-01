@@ -11,6 +11,7 @@
     "sast_rules": "{kit}/rules/sast",
     "source_dirs": ".",
     "changed_since": "",
+    "secrets_timeout": "900",
     "model_dir": "",
     "aibom": ".aisec/aibom.json",
     "model_policy": ".aisec/model_admission_policy.json",
@@ -131,7 +132,8 @@
       ],
       "requires_tools": [
         "detect-secrets"
-      ]
+      ],
+      "timeout_seconds": "{secrets_timeout}"
     },
     {
       "id": "sast-opengrep",

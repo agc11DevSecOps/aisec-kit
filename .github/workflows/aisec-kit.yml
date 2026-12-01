@@ -21,6 +21,11 @@
 # hash-pinned tools and calls it. The calling repository's .aisec/ holds its policy,
 # exceptions, profiles and declarations, exactly as when the kit runs on a laptop.
 # The evaluation job never runs on pull requests: their code must not reach a self-hosted runner.
+#
+# Secrets (G1) are scanned at two depths. A pull request scans only the files it changes, in
+# seconds, and blocks on a new secret. Any other event (a push to main, a schedule) scans the
+# whole repository with a longer limit, `full_scan_job_minutes`: add a weekly schedule to
+# the calling workflow so the whole repository is checked even when nothing is pushed.
 name: AI security gates (reusable)
 
 on:
@@ -50,6 +55,10 @@ on:
         description: "Also run the evaluation stage on a self-hosted runner labelled ai-eval (never on pull requests)"
         type: boolean
         default: false
+      full_scan_job_minutes:
+        description: "Time limit of the gates job on pushes and schedules, when G1 scans the whole repository (it gets 30 minutes less). Pull requests scan only their changed files, within 25 minutes."
+        type: number
+        default: 210
     secrets:
       kit_token:
         description: "Only if kit_repository is private: a read-only token for it (fine-grained, Contents: read, that repository only)"
@@ -65,7 +74,8 @@ jobs:
   pr-gates:
     name: AI security gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # A pull request scans only its changes; a push or a schedule scans the whole repository.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || inputs.full_scan_job_minutes }}
     steps:
       - name: Refuse a kit reference that can move
         env:
@@ -78,6 +88,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
         with:
           persist-credentials: false
+          # On a pull request HEAD is the merge commit and HEAD^1 the base: G1 scans the diff.
+          fetch-depth: 2
       - name: Check out the kit at that commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
         with:
@@ -110,11 +122,20 @@ jobs:
         env:
           PROFILES: ${{ inputs.profiles }}
           REQUIREMENTS: ${{ inputs.requirements }}
+          EVENT: ${{ github.event_name }}
+          JOB_MINUTES: ${{ inputs.full_scan_job_minutes }}
         run: |
           set -euo pipefail
           args=(run --stage pr --root . --summary "$GITHUB_STEP_SUMMARY")
           [ -n "$PROFILES" ] && args+=(--profiles "$PROFILES")
           [ -n "$REQUIREMENTS" ] && args+=(--var "requirements=$REQUIREMENTS")
+          if [ "$EVENT" = "pull_request" ]; then
+            args+=(--var "changed_since=HEAD^1")   # only the files this pull request changes
+          else
+            [[ "$JOB_MINUTES" =~ ^[0-9]+$ ]] && (( JOB_MINUTES > 45 )) \
+              || { echo "::error::full_scan_job_minutes must be a whole number above 45"; exit 1; }
+            args+=(--var "secrets_timeout=$(( (JOB_MINUTES - 30) * 60 ))")   # the whole repository
+          fi
           python "$KIT/aisec.py" "${args[@]}"
       - name: Keep the evidence
         if: always()
