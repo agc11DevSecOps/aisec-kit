@@ -109,6 +109,9 @@ def _norm_severity(value: object) -> str:
     return text
 
 
+NOT_ANALYSED_RULE = "{tool}:not-analysed"
+
+
 def parse_bandit(data: object, rule: dict) -> list[Issue]:
     """Bandit JSON (`-f json`): one issue per result, with Bandit's own severity."""
     _require(isinstance(data, dict) and isinstance(data.get("results"), list), "bandit: missing results list")
@@ -121,6 +124,13 @@ def parse_bandit(data: object, rule: dict) -> list[Issue]:
             location=f"{item.get('filename')}:{item.get('line_number')}",
             title=str(item.get("issue_text", ""))[:200],
         ))
+    # Files Bandit could not analyse (not Python it can parse: templates, other syntax; or a
+    # report it could not write). INFO, so they do not block under the default threshold:
+    # Opengrep parses partially and G1 reads them as text. They are listed, never silent.
+    for error in data.get("errors") or []:
+        if isinstance(error, dict):
+            issues.append(Issue(NOT_ANALYSED_RULE.format(tool="bandit"), "INFO",
+                                str(error.get("filename", "?")), str(error.get("reason", ""))[:200]))
     return issues
 
 
@@ -854,6 +864,11 @@ def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date
 
     remaining = _apply_exceptions(relevant, [e for e in exceptions if e["gate"] == gate["id"]], today, result)
     result.issues = remaining
+    unread = sorted({i.location for i in issues if i.rule.endswith(":not-analysed")
+                     and not _excluded(i, gate.get("exclude_paths", []))})
+    if unread:
+        result.detail = (f"{len(unread)} file(s) the tool could not analyse, listed in its evidence: "
+                         + ", ".join(unread[:5]) + (" ..." if len(unread) > 5 else ""))
     if adapter.model_derived:
         result.status = "advisory"
     else:

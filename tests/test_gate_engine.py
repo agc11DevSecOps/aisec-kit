@@ -562,3 +562,32 @@ class UtcDateTests(unittest.TestCase):
         with mock.patch.object(ge, "dt", self._Clock):
             self.assertEqual(ge.accepted_risks(policy, reference, "pr"), [])
         self.assertEqual(len(ge.accepted_risks(policy, reference, "pr", today=dt.date(2026, 11, 30))), 1)
+
+
+class NotAnalysedTests(unittest.TestCase):
+    """Files Bandit could not analyse are listed on the gate, without blocking under the default
+    threshold (Opengrep parses partially and G1 reads them as text); excluded paths stay quiet."""
+
+    def evaluate(self, errors: list[dict], results: list[dict] | None = None) -> ge.GateResult:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "reports").mkdir()
+            (root / "reports/bandit.json").write_text(json.dumps({"results": results or [], "errors": errors}),
+                                                      encoding="utf-8")
+            gate = {"id": "G2-sast-bandit", "stage": "pr", "adapter": "bandit", "mode": "enforce",
+                    "evidence": "reports/bandit.json", "fail_on_severity": "HIGH", "exclude_paths": ["tests/*"]}
+            return ge.evaluate_gate(gate, root, [], dt.date(2026, 12, 1))
+
+    def test_unanalysed_files_are_listed_and_do_not_block(self) -> None:
+        result = self.evaluate([{"filename": "templates/crew.py", "reason": "syntax error while parsing AST"},
+                                {"filename": "tests/odd.py", "reason": "could not write a report"}])
+        self.assertEqual(result.status, "pass")
+        self.assertIn("1 file(s) the tool could not analyse", result.detail)
+        self.assertIn("templates/crew.py", result.detail)
+        self.assertNotIn("tests/odd.py", result.detail)
+
+    def test_each_bandit_error_becomes_an_info_issue(self) -> None:
+        result = self.evaluate([{"filename": "templates/crew.py", "reason": "syntax error"}])
+        self.assertEqual(result.status, "pass")
+        strict = ge.parse_bandit({"results": [], "errors": [{"filename": "t.py", "reason": "r"}]}, {})
+        self.assertEqual([(i.rule, i.severity) for i in strict], [("bandit:not-analysed", "INFO")])

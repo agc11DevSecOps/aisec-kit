@@ -23,6 +23,12 @@ from pathlib import Path
 
 FALLBACK_EXCLUDE = "*/.venv*/*,*/venv/*,*/env/*,*/site-packages/*,*/node_modules/*,*/.git/*,*/reports/*,*/__pycache__/*"
 BATCH = 400
+# What the gate and a reviewer need from each result. Bandit also copies the offending code into
+# every result: on a large repository that made the evidence 72 MB (82,000 results, mostly
+# `assert` in tests), over the gate's limit, and it put client code into an artifact kept for
+# 30 days. The location is enough to find it.
+RESULT_FIELDS = ("filename", "line_number", "test_id", "test_name", "issue_severity",
+                 "issue_confidence", "issue_text", "issue_cwe")
 
 
 def git_python_files(root: Path, source: str) -> list[str] | None:
@@ -41,9 +47,47 @@ def git_python_files(root: Path, source: str) -> list[str] | None:
 
 
 def run_bandit(root: Path, ini: Path | None, extra: list[str], out: Path) -> int:
-    """Run Bandit once with JSON output to `out`; its exit status (0 clean, 1 issues, other: failed)."""
+    """Run Bandit once with JSON output to `out`; its exit status (0 clean, 1 issues, other: failed,
+    127 when Bandit is not installed)."""
     argv = ["bandit", "-q", *(["--ini", str(ini)] if ini else []), *extra, "-f", "json", "-o", str(out)]
-    return subprocess.run(argv, cwd=root, check=False).returncode  # nosec B603 B607
+    try:
+        return subprocess.run(argv, cwd=root, check=False, capture_output=True).returncode  # nosec B603 B607
+    except OSError:
+        return 127
+
+
+def read_report(path: Path) -> dict | None:
+    """Bandit's JSON report, or None when it is missing, empty or not a report."""
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) and isinstance(report.get("results"), list) else None
+
+
+def scan_batch(root: Path, ini: Path | None, files: list[str], tmp: Path) -> tuple[int, dict | None]:
+    """Bandit on a batch of files: (exit status, report). When Bandit cannot write a report for
+    the batch (Bandit 1.9 fails on a finding whose code holds an unpaired surrogate), each file
+    is retried alone and the ones it cannot report on are listed in `errors`. (status, None) when
+    no file at all could be reported on: Bandit itself is broken, and the gate fails closed."""
+    out = tmp / "batch.json"
+    out.unlink(missing_ok=True)
+    code = run_bandit(root, ini, files, out)
+    report = read_report(out) if code in (0, 1) else None
+    if report is not None or len(files) == 1:
+        return code, report
+    parts, worst = [], 0
+    for name in files:
+        code, report = scan_batch(root, ini, [name], tmp)
+        if report is None:
+            report = {"results": [], "errors": [{"filename": name, "reason":
+                      f"Bandit could not write a report for this file (exit status {code})"}]}
+        else:
+            worst = max(worst, code)
+        parts.append(report)
+    if all(p["errors"] and not p["results"] and "could not write" in p["errors"][0]["reason"] for p in parts):
+        return code, None
+    return worst, merge(parts)
 
 
 def merge(parts: list[dict]) -> dict:
@@ -52,7 +96,7 @@ def merge(parts: list[dict]) -> dict:
     merged: dict = {"errors": [], "results": [], "metrics": {}, "generated_at": None}
     for part in parts:
         merged["errors"].extend(part.get("errors", []))
-        merged["results"].extend(part.get("results", []))
+        merged["results"].extend({k: r[k] for k in RESULT_FIELDS if k in r} for r in part.get("results", []))
         merged["generated_at"] = part.get("generated_at", merged["generated_at"])
         for name, value in (part.get("metrics") or {}).items():
             if name != "_totals":
@@ -90,17 +134,20 @@ def main(argv: list[str] | None = None) -> int:
     parts, worst = [], 0
     with tempfile.TemporaryDirectory() as tmp:
         for index in range(0, len(files), BATCH):
-            part = Path(tmp) / f"part-{index}.json"
-            code = run_bandit(root, args.ini, files[index:index + BATCH], part)
-            if code not in (0, 1) or not part.is_file():
-                # No evidence is written: the gate reports MALFORMED/MISSING and blocks.
+            code, part = scan_batch(root, args.ini, files[index:index + BATCH], Path(tmp))
+            if part is None:
+                # No evidence is written: the gate reports MISSING and blocks.
                 print(f"bandit_tracked: bandit failed with exit status {code}", file=sys.stderr)
                 return code or 2
             worst = max(worst, code)
-            parts.append(json.loads(part.read_text(encoding="utf-8")))
+            parts.append(part)
     report = merge(parts)
     report["scanned_files"] = len(files)
-    out.write_text(json.dumps(report, indent=1), encoding="utf-8")
+    unread = [e.get("filename") for e in report["errors"]]
+    if unread:
+        print(f"bandit_tracked: {len(unread)} file(s) Bandit could not analyse (listed in errors): "
+              + ", ".join(map(str, unread[:5])), file=sys.stderr)
+    out.write_text(json.dumps(report, separators=(",", ":")), encoding="utf-8")
     return worst
 
 
