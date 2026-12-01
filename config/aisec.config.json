@@ -10,6 +10,7 @@
     "requirements": "",
     "sast_rules": "{kit}/rules/sast",
     "source_dirs": ".",
+    "changed_since": "",
     "model_dir": "",
     "aibom": ".aisec/aibom.json",
     "model_policy": ".aisec/model_admission_policy.json",
@@ -108,6 +109,13 @@
       "stage": "pr",
       "tool": "detect-secrets",
       "argv": [
+        "{python}",
+        "{kit}/producers/secrets_scope.py",
+        "--root",
+        "{root}",
+        "--since",
+        "{changed_since}",
+        "--",
         "detect-secrets",
         "scan",
         "--exclude-files",
@@ -120,6 +128,9 @@
       "version_argv": [
         "detect-secrets",
         "--version"
+      ],
+      "requires_tools": [
+        "detect-secrets"
       ]
     },
     {

@@ -24,6 +24,7 @@ KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT / "producers"))
 import bandit_tracked  # noqa: E402
 import review_freshness  # noqa: E402
+import secrets_scope  # noqa: E402
 
 VULNERABLE = "import subprocess\nsubprocess.call('ls ' + input(), shell=True)\n"
 TOOLS = str(Path(sys.executable).parent)  # bandit lives next to the interpreter of the tool environment
@@ -151,6 +152,61 @@ class ReviewFreshnessTests(unittest.TestCase):
         self.assertEqual(ci.read_text(encoding="utf-8"), "threat_model_due=false\nai_pentest_due=true\n")
         self.assertEqual([r["due"] for r in json.loads(out.read_text(encoding="utf-8"))["reviews"]], [False, True])
         self.assertIn("DUE: never_recorded", printed.getvalue())
+
+
+class SecretsScopeTests(unittest.TestCase):
+    """secrets_scope: the whole repository by default, only a pull request's changes with --since,
+    and the whole repository again when git cannot tell what changed (never a silent pass)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git("init", "-q")
+        (self.root / "old.py").write_text("x = 1\n", encoding="utf-8")
+        (self.root / "gone.py").write_text("y = 2\n", encoding="utf-8")
+        self.commit("base")
+
+    def git(self, *args: str) -> str:
+        """A git command in the test repository; its output."""
+        return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              capture_output=True, text=True, check=True).stdout
+
+    def commit(self, message: str) -> None:
+        """Commit everything in the test repository."""
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def scanned(self, since: str) -> tuple[list[str], str]:
+        """The file arguments secrets_scope hands to the scanner (a stand-in that prints them)."""
+        echo = [sys.executable, "-c", "import json, sys; print(json.dumps({'results': {}, 'args': sys.argv[1:]}))"]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(secrets_scope.subprocess, "run", wraps=subprocess.run) as run:
+            with contextlib.redirect_stdout(out):
+                code = secrets_scope.main(["--root", str(self.root), "--since", since, "--", *echo])
+        self.assertEqual(code, 0)
+        calls = [c.args[0] for c in run.call_args_list if c.args and c.args[0][:1] == [sys.executable]]
+        return (calls[0][len(echo):] if calls else None), out.getvalue() + err.getvalue()
+
+    def test_without_since_the_whole_repository_is_scanned(self) -> None:
+        self.assertEqual(self.scanned("")[0], [])
+
+    def test_with_since_only_added_and_modified_files_are_scanned(self) -> None:
+        (self.root / "new.py").write_text("z = 3\n", encoding="utf-8")
+        (self.root / "old.py").write_text("x = 2\n", encoding="utf-8")
+        (self.root / "gone.py").unlink()
+        self.commit("pull request")
+        self.assertEqual(self.scanned("HEAD~1")[0], ["new.py", "old.py"])
+
+    def test_nothing_changed_gives_an_empty_result_without_running_the_scanner(self) -> None:
+        files, output = self.scanned("HEAD")
+        self.assertIsNone(files)
+        self.assertEqual(json.loads(output.splitlines()[0])["results"], {})
+
+    def test_an_unknown_base_falls_back_to_the_whole_repository(self) -> None:
+        files, output = self.scanned("origin/does-not-exist")
+        self.assertEqual(files, [])
+        self.assertIn("scanning the whole repository", output)
 
 
 if __name__ == "__main__":

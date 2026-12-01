@@ -61,6 +61,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `producers/model_scan.py` | G6: ModelScan over the admitted model | G6 | `test_model_scan.py` |
 | `producers/model_verify.py` | G6: verifies the model's signature at run time | G6 | `test_model_verify.py` |
 | `producers/osv_lockfiles.py` | G3: OSV-Scanner over lockfiles only | G3 | `test_osv_lockfiles.py` |
+| `producers/secrets_scope.py` | G1: detect-secrets on the whole repository, or only on a pull request's changed files (`changed_since`); the whole repository when git cannot tell | G1 | `test_producers_cli.py` |
 | `producers/review_freshness.py` | G14: are the deep reviews (AI threat model, AI pentest) due? | G14 | `test_guards.py` |
 
 ## `guards/`
