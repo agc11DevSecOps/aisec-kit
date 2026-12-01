@@ -101,9 +101,45 @@ strict: only audited entries are skipped.
 From now on every `git commit` runs the doctor, the kit's tests and the PR gates.
 Skip once, deliberately, with `git commit --no-verify`.
 
+### Secrets: the first full picture, then every change
+
+Secret scanning works at three depths, as in most security programmes:
+
+| When | What G1 reads | Time limit | Blocks |
+| --- | --- | --- | --- |
+| Once, when you adopt the kit | The whole repository, on your machine | None | No: it produces the baseline you review |
+| Every pull request | Only the files it changes | Minutes | Yes, on any new candidate |
+| Every push to main, and weekly | The whole repository | `full_scan_job_minutes` (210 min) | The run on main fails and shows the finding |
+
+The first scan is the full picture. detect-secrets reads about 0.3 MB of text per second, so a
+large repository takes a while; run it where nothing times out:
+
+```bash
+cd /path/to/your/repo
+detect-secrets scan > .secrets.baseline          # every file git knows, no time limit
+detect-secrets audit .secrets.baseline           # mark each candidate: secret or not
+```
+
+A real secret found there must be **rotated** (revoked and replaced at its provider), not
+only deleted: it is in the git history and in every clone. detect-secrets reads the current
+files, not the history; scanning the history is planned for kit 1.1. Until then, also turn on
+GitHub's secret scanning and push protection (Settings → Code security), which check pushes
+before they land.
+
+Outside GitHub Actions, give a pull request's base to the PR stage, for example
+`--var changed_since=origin/main`, and a longer limit to a full run, for example
+`--var secrets_timeout=10800`. Without `changed_since` G1 scans the whole repository; when git
+cannot find the base it says so and scans the whole repository: it never passes silently.
+
 ## 5. GitHub Actions
 
 ```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"   # weekly: G1 scans the whole repository even when nothing is pushed
 permissions:
   contents: read
 jobs:
