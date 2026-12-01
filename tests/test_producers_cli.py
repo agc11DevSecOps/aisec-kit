@@ -90,6 +90,28 @@ class BanditTrackedTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual({Path(r["filename"]).as_posix() for r in report["results"]}, {"app/main.py"})
 
+    def test_a_file_bandit_cannot_report_on_is_listed_and_the_rest_still_counts(self) -> None:
+        # Real Bandit 1.9: a hardcoded-password finding whose value holds an unpaired surrogate
+        # makes it write an empty report for the whole batch (seen on pydantic-ai).
+        git(self.root, "init", "-q")
+        self.write("app/main.py", VULNERABLE)
+        self.write("app/odd.py", "password = 'hunter\\udcff2'\n")
+        code, report = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertEqual({Path(r["filename"]).as_posix() for r in report["results"]}, {"app/main.py"})
+        self.assertEqual([e["filename"] for e in report["errors"]], ["app/odd.py"])
+        self.assertIn("could not write a report", report["errors"][0]["reason"])
+
+    def test_results_keep_the_location_not_the_code(self) -> None:
+        git(self.root, "init", "-q")
+        self.write("app/main.py", VULNERABLE)
+        results = self.run_main()[1]["results"]
+        self.assertTrue(results)
+        for result in results:
+            self.assertNotIn("code", result)
+            self.assertLessEqual(set(result), set(bandit_tracked.RESULT_FIELDS))
+        self.assertIn((2, "HIGH"), {(r["line_number"], r["issue_severity"]) for r in results})
+
     def test_a_bandit_that_fails_leaves_no_evidence(self) -> None:
         git(self.root, "init", "-q")
         self.write("app/main.py", VULNERABLE)
