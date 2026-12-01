@@ -32,9 +32,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import encoding_guard  # noqa: E402
-import intent_guard  # noqa: E402
-import screen  # noqa: E402
+import encoding_guard
+import intent_guard
+import screen
 
 DEFAULT_SCOPE = ["answer questions about the user's documents", "summarise or translate text the user provides"]
 

@@ -47,8 +47,9 @@ def load_guards(guards_dir: str | None):
     for c in candidates:
         if (c / "screen.py").is_file():
             sys.path.insert(0, str(c))
-            import intent_guard  # noqa: PLC0415
-            import screen  # noqa: PLC0415
+            # Imported here: the guards' folder is only known at run time.
+            import intent_guard
+            import screen
             return screen, intent_guard
     raise SystemExit(f"guards not found in {[str(c) for c in candidates]}")
 
@@ -85,7 +86,7 @@ class Guard(pb_grpc.ExtMcpServicer):
     def _deny(self, result_type, reason: str):
         return result_type(error=pb.AuthorizationError(code=pb.AuthorizationError.PERMISSION_DENIED, reason=reason))
 
-    def CheckRequest(self, request, context):  # noqa: N802 - gRPC method name
+    def CheckRequest(self, request, context):  # name fixed by the gRPC service
         """Request phase: deny a tool in `deny_tools` (by name or service/name); pass the rest."""
         ctx = self._context(request)
         service = request.service_names[0] if request.service_names else ""
@@ -101,7 +102,7 @@ class Guard(pb_grpc.ExtMcpServicer):
             audit("request.error", service=service, method=request.method, error=type(exc).__name__)
             return self._deny(pb.McpRequestResult, "aisec-guard: request check failed")
 
-    def CheckResponse(self, request, context):  # noqa: N802 - gRPC method name
+    def CheckResponse(self, request, context):  # name fixed by the gRPC service
         """Response phase: clean the tool result (clean_tool_result) and pass it, send the cleaned
         copy, or deny when it cannot be checked."""
         ctx = self._context(request)

@@ -145,7 +145,7 @@ def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
         raise ValueError("endpoint must be loopback or https")
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
                                      headers={"content-type": "application/json", **headers}, method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - scheme checked above
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # scheme checked above
         return json.loads(response.read().decode("utf-8"))
 
 

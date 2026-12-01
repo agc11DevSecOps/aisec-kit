@@ -35,7 +35,7 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT / "core"))
 
-import gate_engine  # noqa: E402
+import gate_engine
 
 DEFAULT_CONFIG = KIT / "config" / "aisec.config.json"
 DEFAULT_POLICY = KIT / "policy" / "ai-security-gates.v2.json"

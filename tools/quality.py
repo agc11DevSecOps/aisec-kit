@@ -118,14 +118,14 @@ def measure_structure(root: Path = KIT) -> dict:
 
 def measure_coverage(root: Path = KIT) -> dict | None:
     """Line coverage of the kit's own files by its unit tests; None when coverage.py is missing."""
-    if subprocess.run([sys.executable, "-c", "import coverage"], capture_output=True).returncode:
+    if subprocess.run([sys.executable, "-c", "import coverage"], capture_output=True, check=False).returncode:
         return None
     with tempfile.TemporaryDirectory() as tmp:
         data, report = Path(tmp) / ".coverage", Path(tmp) / "coverage.json"
         omit = ",".join(str(root / pattern) for pattern in OWN_CODE_EXCLUDED + ("services/*",))
         run = subprocess.run([sys.executable, "-m", "coverage", "run", f"--data-file={data}", f"--source={root}",
                               f"--omit={omit}", "-m", "unittest", "discover", "-b", "-s", str(root / "tests")],
-                             cwd=root, capture_output=True, text=True)
+                             cwd=root, capture_output=True, text=True, check=False)
         if run.returncode:
             return {"error": "the unit tests failed under coverage", "detail": run.stderr.strip().splitlines()[-5:]}
         subprocess.run([sys.executable, "-m", "coverage", "json", f"--data-file={data}", "-o", str(report), "-q"],
@@ -139,13 +139,15 @@ def measure_coverage(root: Path = KIT) -> dict | None:
 
 def measure_lint(root: Path = KIT) -> dict | None:
     """`ruff check` findings on the kit's own files; None when ruff is not installed."""
-    ruff = shutil.which("ruff") or (str(Path(sys.executable).parent / "ruff")
-                                    if (Path(sys.executable).parent / "ruff").is_file() else None)
+    # The environment's ruff first: it is the version the dev lock pins. Another ruff on PATH
+    # may have other default rules, and the count would change from machine to machine.
+    beside = Path(sys.executable).parent / "ruff"
+    ruff = str(beside) if beside.is_file() else shutil.which("ruff")
     if not ruff:
         return None
     files = [str(path) for path in own_python_files(root)]
     done = subprocess.run([ruff, "check", "--isolated", "--no-cache", "--output-format", "json", *files],
-                          cwd=root, capture_output=True, text=True)
+                          cwd=root, capture_output=True, text=True, check=False)
     issues = json.loads(done.stdout or "[]")
     by_rule: dict[str, int] = {}
     for issue in issues:

@@ -19,8 +19,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import intent_guard  # noqa: E402
-import screen  # noqa: E402
+import intent_guard
+import screen
 
 SCOPE = ["Complete the user's request with the available tools"]
 
