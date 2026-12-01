@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"install_binary: no pinned {args.tool} asset for {platform_key()}", file=sys.stderr)
         return 2
     try:
-        with urllib.request.urlopen(asset["url"], timeout=120) as response:  # noqa: S310 - pinned https URL
+        with urllib.request.urlopen(asset["url"], timeout=120) as response:  # pinned https URL
             data = response.read()
     except OSError as error:
         print(f"install_binary: download failed: {error}", file=sys.stderr)

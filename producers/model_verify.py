@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
-import model_provenance as mp  # noqa: E402
+import model_provenance as mp
 
 ISSUER = "local-key"
 VERIFY_OK, VERIFY_FAILED = 0, 1  # model_signing: 0 verified, 1 verification failed

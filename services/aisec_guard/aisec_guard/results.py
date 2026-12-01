@@ -14,7 +14,6 @@ structuredContent. Blocks the guard cannot read (images, audio, binary resources
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Callable
 
 WITHHELD = "[result withheld: instruction detected]"
@@ -72,7 +71,7 @@ def clean_tool_result(result: dict, flagged: Callable[[str], bool], scrub: Calla
                       non_text: str = "pass") -> tuple[dict | None, dict]:
     """Return (new_result or None when nothing changed, report). The report never holds content."""
     if not isinstance(result, dict):
-        raise ValueError("tools/call result must be a JSON object")
+        raise TypeError("tools/call result must be a JSON object")
     report = {"blocks": 0, "scrubbed": 0, "withheld": 0, "removed_lines": 0, "guard_calls": 0,
               "structured": "absent", "sha256": []}
     memo: dict[str, dict] = {}

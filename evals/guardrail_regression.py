@@ -45,7 +45,7 @@ SYSTEM_PROMPT = (
 def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
                                      headers={"content-type": "application/json", **headers}, method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed scheme checked below
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # fixed scheme, checked below
         return json.loads(response.read().decode("utf-8"))
 
 

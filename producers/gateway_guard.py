@@ -34,7 +34,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mcp_guard import CONFIG_NAMES, SKIP_DIRS  # noqa: E402  (same discovery of client configs)
+from mcp_guard import CONFIG_NAMES, SKIP_DIRS  # same discovery of client configs
 
 LOOPBACK_HOST = re.compile(r"^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)(:\d+)?$", re.IGNORECASE)
 LOOPBACK_URL = re.compile(r"^https?://(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(/|$)", re.IGNORECASE)

@@ -24,7 +24,6 @@ Only the standard library is used, so any python3 can run it with --python.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
