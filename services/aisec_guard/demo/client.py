@@ -11,6 +11,7 @@ URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:3000/mcp"
 
 
 async def main() -> None:
+    """List the demo tools, call a clean one and a poisoned one, and print what the agent reads."""
     async with streamable_http_client(URL) as streams:
         read, write = streams[0], streams[1]
         async with ClientSession(read, write) as session:

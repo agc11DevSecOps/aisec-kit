@@ -35,6 +35,7 @@ HOOK_MARK = "# aisec-kit pre-commit wrapper"
 
 
 def python_version(python: str) -> str | None:
+    """"major.minor" of an interpreter, or None when it cannot be run."""
     try:
         done = subprocess.run([python, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
                               capture_output=True, text=True, timeout=30, check=False)
@@ -44,6 +45,7 @@ def python_version(python: str) -> str | None:
 
 
 def find_python(explicit: str | None) -> str:
+    """The interpreter to build the environment with: the one given, or the first that is 3.12."""
     candidates = [explicit] if explicit else [f"python{LOCK_PYTHON}", sys.executable, "python3"]
     tried = []
     for candidate in candidates:
@@ -57,11 +59,14 @@ def find_python(explicit: str | None) -> str:
 
 
 def hook_script(venv: Path) -> str:
+    """The pre-commit wrapper: runs tools/pre_commit.py with the environment's Python by path."""
     return (f"#!/bin/sh\n{HOOK_MARK}; regenerate with tools/bootstrap.py --repo\n"
             f'exec "{venv / "bin" / "python"}" "{KIT / "tools" / "pre_commit.py"}" "$@"\n')
 
 
 def install_hook(repo: Path, venv: Path, force: bool) -> str:
+    """Write the pre-commit wrapper into the clone's hooks folder (worktrees included); refuse to
+    replace a hook that is not ours unless `force`. Returns the hook's path."""
     git_dir = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
                              capture_output=True, text=True, check=False)
     if git_dir.returncode != 0:
@@ -83,12 +88,14 @@ def install_hook(repo: Path, venv: Path, force: bool) -> str:
 
 
 def run(cmd: list[str]) -> None:
+    """Run one setup step, echoing it; stop the bootstrap if it fails."""
     print("bootstrap: " + " ".join(cmd), flush=True)
     if subprocess.run(cmd, check=False).returncode != 0:
         raise SystemExit(f"bootstrap: step failed: {' '.join(cmd)}")
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: the five steps in the module docstring. Returns doctor's exit code."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--venv", type=Path, default=Path.home() / ".venvs" / "aisec-tools")
     ap.add_argument("--python", help=f"interpreter to build the environment with (must be {LOCK_PYTHON})")

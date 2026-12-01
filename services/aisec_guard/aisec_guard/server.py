@@ -36,6 +36,7 @@ VERSION = "0.1.0"
 
 
 def audit(event: str, **fields) -> None:
+    """One audit line (JSON, sorted keys) on the log: decisions, counts and hashes, never content."""
     log.info(json.dumps({"ts": round(time.time(), 3), "event": event, **fields}, ensure_ascii=False, sort_keys=True))
 
 
@@ -61,12 +62,15 @@ def flagger_from_config(config: dict, screen, intent_guard) -> Callable[[str, st
     default_scope = config.get("default_scope", ["Complete the user's request with the available tools"])
 
     def flagged(text: str, service: str) -> bool:
+        """True when the text must not reach the agent; screen()'s review counts as flagged."""
         verdict = screen.screen(text, channel="tool_result", scope=scopes.get(service, default_scope), complete=complete)
         return verdict["decision"] != "allow"  # review counts as flagged: fail closed
     return flagged
 
 
 class Guard(pb_grpc.ExtMcpServicer):
+    """The ExtMcp policy server: agentgateway asks it before each tools/call (CheckRequest) and
+    after it (CheckResponse). Every unexpected error denies."""
     def __init__(self, config: dict, flagged: Callable[[str, str], bool], scrub: Callable[..., dict]):
         self.config = config
         self.flagged = flagged
@@ -82,6 +86,7 @@ class Guard(pb_grpc.ExtMcpServicer):
         return result_type(error=pb.AuthorizationError(code=pb.AuthorizationError.PERMISSION_DENIED, reason=reason))
 
     def CheckRequest(self, request, context):  # noqa: N802 - gRPC method name
+        """Request phase: deny a tool in `deny_tools` (by name or service/name); pass the rest."""
         ctx = self._context(request)
         service = request.service_names[0] if request.service_names else ""
         try:
@@ -96,7 +101,9 @@ class Guard(pb_grpc.ExtMcpServicer):
             audit("request.error", service=service, method=request.method, error=type(exc).__name__)
             return self._deny(pb.McpRequestResult, "aisec-guard: request check failed")
 
-    def CheckResponse(self, request, context):  # noqa: N802
+    def CheckResponse(self, request, context):  # noqa: N802 - gRPC method name
+        """Response phase: clean the tool result (clean_tool_result) and pass it, send the cleaned
+        copy, or deny when it cannot be checked."""
         ctx = self._context(request)
         service = request.service_names[0] if request.service_names else ""
         if request.method != "tools/call":
@@ -117,6 +124,7 @@ class Guard(pb_grpc.ExtMcpServicer):
 
 
 def serve(config: dict, guard: Guard, listen: str, workers: int = 4) -> tuple[grpc.Server, int]:
+    """Start the gRPC server on `listen` and return it with the port it got; exit if it cannot bind."""
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=workers))
     pb_grpc.add_ExtMcpServicer_to_server(guard, server)
     port = server.add_insecure_port(listen)

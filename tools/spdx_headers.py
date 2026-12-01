@@ -26,6 +26,7 @@ THIRD_PARTY = ("rules/sast/gitlab/*", "*_pb2.py", "*_pb2_grpc.py", "*/proto/*", 
 
 
 def own_files(root: Path = KIT) -> list[Path]:
+    """The kit's own files that must carry the header (OWN patterns, minus THIRD_PARTY and outputs)."""
     files = []
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root).as_posix()
@@ -39,17 +40,20 @@ def own_files(root: Path = KIT) -> list[Path]:
 
 
 def has_header(text: str) -> bool:
+    """True when both SPDX lines are in the first four lines (after a possible shebang)."""
     head = text.splitlines()[:4]
     return all(line in head for line in HEADER)
 
 
 def with_header(text: str) -> str:
+    """The text with the SPDX lines added, after the shebang if there is one."""
     lines = text.splitlines(keepends=True)
     at = 1 if lines and lines[0].startswith("#!") else 0
     return "".join(lines[:at]) + "".join(line + "\n" for line in HEADER) + "".join(lines[at:])
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: --check lists files without the header (exit 1); --apply adds it."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")

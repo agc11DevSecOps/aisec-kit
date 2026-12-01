@@ -26,11 +26,14 @@ KIT = Path(__file__).resolve().parents[1]
 
 
 def platform_key() -> str:
+    """"<system>-<machine>" as config/binary-tools.json names assets, e.g. linux-x86_64."""
     machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
     return f"{platform.system().lower()}-{machine}"
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line: download the pinned asset, check its SHA-256, and only then put it in place
+    (atomically). Exit 2, installing nothing, on any problem."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tool")
     ap.add_argument("--dest", type=Path, required=True)
