@@ -74,7 +74,7 @@ exception, which expires and needs an approver other than its owner.
 ### An existing repository: adopt G1 without a wall of findings
 
 On a repository with history, detect-secrets reports hundreds of candidates on the first
-run, and almost all are not secrets: placeholders in docstrings (`client_secret="your-secret"`),
+run, and almost all are not secrets: placeholders in docstrings (a client secret written as "your-secret"),
 checksums, images inside notebooks, local database URLs. Measured on public LLM and MCP
 projects: 20 to 340 per repository. Record them as known debt (ratchet), so only new
 candidates block from the first day, then audit them and return to strict:
