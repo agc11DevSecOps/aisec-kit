@@ -71,6 +71,33 @@ intentionally vulnerable fixtures by path in `.aisec/policy.json`, audit secret
 false positives with `detect-secrets audit .secrets.baseline`, or record an
 exception, which expires and needs an approver other than its owner.
 
+### An existing repository: adopt G1 without a wall of findings
+
+On a repository with history, detect-secrets reports hundreds of candidates on the first
+run, and almost all are not secrets: placeholders in docstrings (a client secret written as "your-secret"),
+checksums, images inside notebooks, local database URLs. Measured on public LLM and MCP
+projects: 20 to 340 per repository. Record them as known debt (ratchet), so only new
+candidates block from the first day, then audit them and return to strict:
+
+```bash
+cd /path/to/your/repo
+detect-secrets scan > .secrets.baseline
+cp <kit>/policy/ai-security-gates.v2.json .aisec/policy.json
+python - <<'PY'
+import json
+path = ".aisec/policy.json"
+policy = json.load(open(path))
+next(g for g in policy["gates"] if g["id"] == "G1-secrets")["rule"]["accept_unaudited_baseline"] = True
+json.dump(policy, open(path, "w"), indent=2)
+PY
+git add .secrets.baseline .aisec/policy.json
+```
+
+On fastmcp (about 1,200 Python files) the baseline took 81 seconds; G1 went from 337
+findings to none, and a token added afterwards blocked at once. Later, `detect-secrets audit
+.secrets.baseline` marks each entry, and removing `accept_unaudited_baseline` returns to
+strict: only audited entries are skipped.
+
 From now on every `git commit` runs the doctor, the kit's tests and the PR gates.
 Skip once, deliberately, with `git commit --no-verify`.
 
