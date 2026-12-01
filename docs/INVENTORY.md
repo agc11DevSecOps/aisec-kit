@@ -31,7 +31,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | Path | What it is for | Used by | Tested by |
 | --- | --- | --- | --- |
 | `.github/workflows/aisec-kit.yml` | The reusable workflow clients call with one `uses:` line: PR gates on a hosted runner; supply chain and evaluation on a self-hosted one | Client repositories, the kit's CI | `test_reusable_workflow.py` |
-| `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, the G9 runner with AgentDojo, code quality targets (enforced), first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
+| `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, the G9 runner with AgentDojo, G6 with the real model tools, code quality targets (enforced), first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
 | `.aisec/profiles.json` | The kit's own profile declaration, for the gates on itself | `aisec.py` | The kit's gates on itself |
 | `.aisec/agents.manifest.json` | The kit's own agents, for G10 | G10 | The kit's gates on itself |
 | `.aisec/mcp-gateway.json` | Declares the aisec-guard demo's gateway, for G15 on itself | G15 | The kit's gates on itself |
@@ -46,7 +46,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `config/bandit.ini` | Tells Bandit which settings to use, so it never aborts on several `.bandit` files in a repository | G2 (Bandit) | The first-run CI job (Bandit runs with it) |
 | `policy/ai-security-gates.v2.json` | The default policy: every gate, its stage, mode, profiles, evidence and thresholds | `core/gate_engine.py` | `test_gate_engine.py`, `test_architecture_doc.py` |
 | `core/gate_engine.py` | Decides each gate from evidence, policy and exceptions, with no network and no subprocess | `aisec.py` | `test_gate_engine.py` |
-| `core/model_provenance.py` | G6: model provenance, AIBOM and the admission decision | G6 | `test_model_scan.py`, `test_model_verify.py` |
+| `core/model_provenance.py` | G6: model provenance, AIBOM and the admission decision | G6 | `test_model_scan.py`, `test_model_verify.py`, `test_g6_real_tools.py` |
 
 ## `producers/`
 
@@ -58,8 +58,8 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `producers/gateway_guard.py` | G15: agents reach MCP tools only through agentgateway with aisec-guard, fail-closed | G15 | `test_gateway_guard.py` |
 | `producers/hash_manifest.py` | G7: hashes of reviewed prompts, skills and policies, and their re-pinning | G7 | `test_inventory.py` |
 | `producers/mcp_guard.py` | G12: static review of committed MCP client configurations | G12 | `test_kit.py` |
-| `producers/model_scan.py` | G6: ModelScan over the admitted model | G6 | `test_model_scan.py` |
-| `producers/model_verify.py` | G6: verifies the model's signature at run time | G6 | `test_model_verify.py` |
+| `producers/model_scan.py` | G6: ModelScan over the admitted model | G6 | `test_model_scan.py`, `test_g6_real_tools.py` |
+| `producers/model_verify.py` | G6: verifies the model's signature at run time | G6 | `test_model_verify.py`, `test_g6_real_tools.py` |
 | `producers/osv_lockfiles.py` | G3: OSV-Scanner over lockfiles only | G3 | `test_osv_lockfiles.py` |
 | `producers/secrets_scope.py` | G1: detect-secrets on the whole repository, or only on a pull request's changed files (`changed_since`); the whole repository when git cannot tell | G1 | `test_producers_cli.py` |
 | `producers/review_freshness.py` | G14: are the deep reviews (AI threat model, AI pentest) due? | G14 | `test_guards.py` |
