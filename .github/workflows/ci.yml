@@ -96,6 +96,31 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install -q --require-hashes -r requirements-agent-eval-lock.txt
           "$RUNNER_TEMP/venv/bin/python" -m unittest -v tests.test_agentdojo_eval
 
+  model-tools-tests:
+    # G6 with the real model-signing and ModelScan, from requirements-model-tools-lock.txt:
+    # sign a tiny synthetic model, change a byte, use another key, scan a pickle that would
+    # run a command. Elsewhere these tests are skipped; here a missing tool fails the job.
+    name: G6 with the real model tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+      - name: Run the G6 tests with the pinned model tools
+        env:
+          AISEC_REQUIRE_MODEL_TOOLS: "1"
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/model-tools"
+          "$RUNNER_TEMP/model-tools/bin/python" -m pip install -q --require-hashes -r requirements-model-tools-lock.txt
+          AISEC_MODEL_TOOLS="$RUNNER_TEMP/model-tools/bin" python -m unittest -v tests.test_g6_real_tools
+
   first-run:
     # What a new user does, on every platform the kit supports: bootstrap from nothing,
     # doctor, tests, then the PR gates on a fresh client repository, where a planted

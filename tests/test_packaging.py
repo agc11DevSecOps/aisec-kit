@@ -77,6 +77,13 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('changed_since=HEAD^1', run)
         self.assertIn("secrets_timeout=", run)
         self.assertIn("pull_request", job["timeout-minutes"])
+    def test_ci_runs_g6_with_the_real_model_tools(self) -> None:
+        # Elsewhere test_g6_real_tools is skipped; in CI a missing tool must fail, never skip.
+        ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        step = ci["jobs"]["model-tools-tests"]["steps"][-1]
+        self.assertEqual(step["env"]["AISEC_REQUIRE_MODEL_TOOLS"], "1")
+        self.assertIn("--require-hashes -r requirements-model-tools-lock.txt", step["run"])
+        self.assertIn("tests.test_g6_real_tools", step["run"])
 
     def test_ci_runs_the_kit_on_itself_through_the_reusable_workflow(self) -> None:
         ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
