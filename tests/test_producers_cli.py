@@ -95,7 +95,7 @@ class BanditTrackedTests(unittest.TestCase):
         # makes it write an empty report for the whole batch (seen on pydantic-ai).
         git(self.root, "init", "-q")
         self.write("app/main.py", VULNERABLE)
-        self.write("app/odd.py", "password = 'hunter\\udcff2'\n")
+        self.write("app/odd.py", "password = 'hunter\\udcff2'\n")  # pragma: allowlist secret
         code, report = self.run_main()
         self.assertEqual(code, 1)
         self.assertEqual({Path(r["filename"]).as_posix() for r in report["results"]}, {"app/main.py"})
