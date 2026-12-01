@@ -345,7 +345,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--profiles", help="comma-separated: llm-app,mcp-agent,coding-agent,own-models")
     parser.add_argument("--var", action="append", default=[], metavar="KEY=VALUE", help="override a config variable")
     parser.add_argument("--summary", type=Path, help="append the Markdown summary here")
-    parser.add_argument("--today", help="override today's date for reproducible runs")
+    parser.add_argument("--today", help="override today's date (UTC) for reproducible runs")
     parser.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None,
                         help="stop at the first step whose enforced gate already blocks (default: on for the stages "
                              "in the config's fail_fast_stages, supply_chain and evaluation; off for pr, which reports "
@@ -469,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
         exceptions = gate_engine.load_exceptions(args.exceptions or local / "exceptions.json")
         variables = _variables(config, root, local, args.var)
         profiles = _profiles(args.profiles, local, config)
-        today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+        today = dt.date.fromisoformat(args.today) if args.today else gate_engine.utc_today()
         steps = select_steps(config, args.stage, profiles, root, variables)
     except (ConfigError, gate_engine.PolicyError, ValueError) as error:
         print(f"aisec configuration error: {error}", file=sys.stderr)
