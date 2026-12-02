@@ -180,6 +180,38 @@ jobs:
   `"agent_api_url": "https://..."`) needs `secrets: model_api_key:`, and only ever synthetic
   data or the data owner's written permission.
 
+### The evaluation runner
+
+The evaluation runs on your own machine, so it can reach your models and your app on loopback.
+The runner is **ephemeral**: it exists only while you run an evaluation, takes one job, and
+leaves nothing behind. Do not install it as a permanent service: an always-on runner waits for
+any job, all the time, and that is exactly what this design avoids.
+
+Once, on the evaluation machine (Linux x86_64 shown; take the version and its SHA-256 from the
+runner's release page and check the hash):
+
+```bash
+sudo useradd --create-home --shell /bin/bash ghrunner     # unprivileged; never your own user
+sudo -u ghrunner bash -c 'mkdir -p ~/actions-runner && cd ~/actions-runner \
+  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz \
+  && echo "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  r.tar.gz" | sha256sum -c \
+  && tar xzf r.tar.gz && rm r.tar.gz'
+```
+
+Its home stays closed to your user (your keys in `~/.config`, your SSH, your repositories stay
+out of its reach), and Python 3.12 must be on its `PATH`.
+
+Each evaluation, from the calling repository, with `gh` logged in:
+
+```bash
+<kit folder>/tools/eval_runner.sh        # terminal 1: registers for one job and waits
+gh workflow run <your workflow>.yml      # terminal 2: run_evaluation must be true for this run
+```
+
+The script fetches the registration token with `gh` and hands it to the runner through its
+environment, never on the command line; when the job ends, or on Ctrl+C, it removes the
+registration and deletes the work folder. Start your app and Ollama before terminal 2.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -193,6 +225,9 @@ jobs:
 | `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |
 | `[timeout] deps-pip-audit` or `deps-osv`, "answered too slowly" | PyPI or api.osv.dev did not answer within 180 s, twice | Rerun the job; the pip-audit gate is advisory, the OSV gate blocks until it gets an answer |
 | `kit_ref must be a 40-character commit SHA` | A branch or tag was given | Use the commit SHA |
+| The evaluation job stays queued | No runner labelled `ai-eval` is online | Start `tools/eval_runner.sh` in the calling repository (section 5, the evaluation runner) |
+| `eval_runner: no runner in /home/ghrunner/actions-runner` | The runner was never installed for that user | The one-time step in section 5 |
+| Checkout of the kit fails with `could not read Username` | `kit_token` has expired | Regenerate the token and set the secret again from a file: `gh secret set AISEC_KIT_TOKEN < file` |
 | Checkout of the kit fails in CI with a 403 | Private kit without `kit_token`, or a token without access to the kit repository | Add the secret, or the kit repository to the token's access, as in section 5 |
 | The pull request shows no checks at all | The private kit repository does not allow its workflows to be used | Actions → General → Access on the kit repository (section 5) |
 | `cannot run …: No module named 'fingerprint_target'` | A fingerprint recorded with an older kit stored the kit's absolute path | Record it again with this kit (`classifier_fingerprint.py --update`); kit targets are now stored as `{kit}/…` |

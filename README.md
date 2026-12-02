@@ -1,6 +1,6 @@
 # aisec-kit
 
-**Security gates for AI applications, agents and models**, by Alberto Galán · Neocupsec.
+**Security gates for AI applications, agents and models**, by Alberto Galán · Neocupsec. Version 1.0.0 (CHANGELOG.md).
 
 A portable security pipeline for LLM applications, RAG, MCP agents, coding agents in CI and self-hosted models. One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins: every gate reads file evidence, decides from one policy, and fails closed.
 
@@ -49,9 +49,9 @@ A portable security pipeline for LLM applications, RAG, MCP agents, coding agent
 | Gate | Stage | Evidence producer (default) | Profile | Mode |
 | --- | --- | --- | --- | --- |
 | G0 pipeline | pr | zizmor | all | enforce |
-| G1 secrets | pr | detect-secrets + audited baseline | all | enforce |
+| G1 secrets | pr | detect-secrets + audited baseline; a pull request's changed files, the whole repository on main and weekly | all | enforce |
 | G2 SAST | pr | Opengrep (SARIF) with the kit's AI rules and GitLab's MIT rules, Bandit | all | enforce |
-| G3 dependencies | pr | pip-audit (OSV-Scanner adapter included) | all | enforce |
+| G3 dependencies | pr | OSV-Scanner on the lockfiles (enforce); pip-audit on a requirements file (advisory) | all | enforce |
 | G7 reviewed artifacts | pr | hash_manifest | llm-app, mcp-agent, coding-agent | enforce |
 | G10 Rule of Two | pr | `.aisec/agents.manifest.json` | llm-app, mcp-agent, coding-agent | enforce |
 | G11 agents in CI | pr | agent_ci_guard | all | enforce |
@@ -104,9 +104,9 @@ python -m unittest discover -b -s tests    # needs PyYAML only (in the tool envi
 
 ## Verified and not verified
 
-Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
+Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model and against a guarded chat app, 21 attacks three times each; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the evaluation stage against a small model on CPU, the path of a client without a GPU (CI); G6 with the real model-signing and ModelScan on a synthetic model (CI); the pull-request gates on nine public LLM, agent and MCP repositories, which led to the G1 and Bandit changes in CHANGELOG.md; the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
 
-Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, GitLab and Jenkins on real runners (through the CLI; no templates yet), and false-positive rates on a corpus of real third-party repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
+Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, GitLab and Jenkins on real runners (through the CLI; no templates yet), and false-positive rates measured systematically beyond those nine repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
 
 ## Limits
 
@@ -118,7 +118,7 @@ AI threat modelling and agentic pentesting (for example Strix) are expensive and
 
 ## Secrets gate modes
 
-Strict (default): only baseline entries audited with `detect-secrets audit` are skipped. Ratchet (`"accept_unaudited_baseline": true` in the gate rule): existing baseline entries are known debt and only new candidates fail. Use ratchet to adopt the gate on an existing repository, then audit the baseline and return to strict.
+Strict (default): only baseline entries audited with `detect-secrets audit` are skipped. Ratchet (`"accept_unaudited_baseline": true` in the gate rule): existing baseline entries are known debt and only new candidates fail. Use ratchet to adopt the gate on an existing repository, then audit the baseline and return to strict. G1 scans a pull request's changed files, and the whole repository on main and on a weekly schedule (docs/QUICKSTART.md, "Secrets: the first full picture, then every change").
 
 ## License and authorship
 
