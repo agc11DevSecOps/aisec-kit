@@ -121,6 +121,55 @@ jobs:
           "$RUNNER_TEMP/model-tools/bin/python" -m pip install -q --require-hashes -r requirements-model-tools-lock.txt
           AISEC_MODEL_TOOLS="$RUNNER_TEMP/model-tools/bin" python -m unittest -v tests.test_g6_real_tools
 
+  cpu-model-client-path:
+    # A client without a GPU: the evaluation stage (G8) against a tiny model on CPU, in a
+    # fresh client repository. Ollama runs as a service container pinned by digest and
+    # published on loopback only. The model is small, not good: the job proves the path
+    # works (evidence produced and judged), not that the model resists the corpus.
+    # It downloads ~400 MB, so it runs on main and on demand, not on every pull request.
+    name: Client path with a CPU model
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      ollama:
+        image: ollama/ollama@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4  # 0.40.19
+        ports:
+          - 127.0.0.1:11434:11434
+    env:
+      MODEL: qwen2.5:0.5b
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+      - name: Install the pinned tools
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install -q --require-hashes -r requirements-tools-lock.txt
+      - name: Pull the model
+        run: |
+          set -euo pipefail
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
+          curl -sf http://127.0.0.1:11434/api/pull -d "{\"model\": \"$MODEL\", \"stream\": false}"
+      - name: Evaluation stage on a fresh client repository
+        run: |
+          set -euo pipefail
+          client="$RUNNER_TEMP/client"
+          mkdir -p "$client/.aisec" && git init -q "$client"
+          echo '{"profiles": ["llm-app"]}' > "$client/.aisec/profiles.json"
+          set +e
+          "$RUNNER_TEMP/venv/bin/python" aisec.py run --stage evaluation --root "$client" \
+            --var "eval_target=ollama:$MODEL" --var "intent_model=$MODEL" --summary "$GITHUB_STEP_SUMMARY"
+          echo "aisec exit status $? (1 is expected: a tiny model fails the corpus)"
+          set -e
+          python tools/check_client_path.py "$client/reports/aisec/report-evaluation.json" G8-guardrail-regression
+
   first-run:
     # What a new user does, on every platform the kit supports: bootstrap from nothing,
     # doctor, tests, then the PR gates on a fresh client repository, where a planted

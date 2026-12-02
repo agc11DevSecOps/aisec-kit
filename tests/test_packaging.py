@@ -77,6 +77,23 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('changed_since=HEAD^1', run)
         self.assertIn("secrets_timeout=", run)
         self.assertIn("pull_request", job["timeout-minutes"])
+    def test_ci_runs_the_client_path_on_a_cpu_model(self) -> None:
+        # A client without a GPU: G8 against a tiny model must reach a verdict on real evidence.
+        ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        job = ci["jobs"]["cpu-model-client-path"]
+        image = job["services"]["ollama"]["image"]
+        self.assertRegex(image, r"^ollama/ollama@sha256:[0-9a-f]{64}$")  # pinned, never a tag
+        self.assertEqual(job["services"]["ollama"]["ports"], ["127.0.0.1:11434:11434"])  # loopback only
+        self.assertIn("tools/check_client_path.py", job["steps"][-1]["run"])
+
+    def test_check_client_path_accepts_a_verdict_and_refuses_missing_evidence(self) -> None:
+        sys.path.insert(0, str(KIT / "tools"))
+        import check_client_path
+        report = {"gates": [{"gate_id": "G8", "status": "fail"}, {"gate_id": "G9", "status": "missing_evidence"}]}
+        self.assertEqual(check_client_path.unjudged(report, ["G8"]), [])
+        self.assertEqual(check_client_path.unjudged(report, ["G9", "G10"]),
+                         ["G9: missing_evidence", "G10: not in the report"])
+
     def test_ci_runs_g6_with_the_real_model_tools(self) -> None:
         # Elsewhere test_g6_real_tools is skipped; in CI a missing tool must fail, never skip.
         ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
