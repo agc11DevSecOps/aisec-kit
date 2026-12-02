@@ -33,6 +33,8 @@ import time
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
+# The kit's version, from its one source: the VERSION file. It goes into every report.
+VERSION = (KIT / "VERSION").read_text(encoding="utf-8").strip()
 sys.path.insert(0, str(KIT / "core"))
 
 import gate_engine
@@ -346,6 +348,7 @@ def _ran_record(record: dict, completed: subprocess.CompletedProcess, evidence: 
 def _parser() -> argparse.ArgumentParser:
     """The command line: plan, run, evaluate or doctor, for one stage of one repository."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version=f"aisec-kit {VERSION}")
     parser.add_argument("command", choices=["plan", "run", "evaluate", "doctor"])
     parser.add_argument("--stage", choices=STAGES, help="required except for doctor (default pr)")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository under test")
@@ -514,7 +517,8 @@ def _report(stage: str, profiles: set[str], today: dt.date, policy: dict, policy
             records: list[dict], results: list) -> dict:
     """The JSON report kept as evidence: which policy and config (by hash), each step's record and each gate's verdict."""
     return {
-        "kit": "aisec-pipeline",
+        "kit": "aisec-kit",
+        "kit_version": VERSION,
         "stage": stage,
         "profiles": sorted(profiles),
         "evaluated_on": today.isoformat(),
@@ -530,7 +534,7 @@ def _report(stage: str, profiles: set[str], today: dt.date, policy: dict, policy
 def _summary(results: list, policy: dict, records: list[dict], stopped: str | None) -> str:
     """The Markdown summary, with a note when fail fast left steps out (only then: a block on
     the last step stops nothing)."""
-    summary = gate_engine.render_markdown(results, str(policy.get("policy_version")))
+    summary = gate_engine.render_markdown(results, str(policy.get("policy_version")), VERSION)
     not_run = [r["id"] for r in records if r["status"] == "not_run"]
     if not_run:
         summary += (f"\n**Stopped early (fail fast):** {stopped}; not run: {', '.join(not_run)}. "

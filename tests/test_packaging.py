@@ -8,6 +8,7 @@ import json
 import contextlib
 import io
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -202,6 +203,25 @@ class SpdxToolTests(unittest.TestCase):
         self.assertEqual((self.root / "m_pb2.py").read_text(encoding="utf-8"), "x = 1\n")
         self.assertEqual((self.root / "rules/sast/gitlab/r.yml").read_text(encoding="utf-8"), "rules: []\n")
         self.assertEqual(self.run_tool("--check"), (0, ""))
+
+
+class VersionTests(unittest.TestCase):
+    """One version, from the VERSION file: in every report, on the command line and in aisec-guard."""
+
+    def test_the_version_is_semantic_and_aisec_guard_carries_the_same(self) -> None:
+        version = (KIT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        server = (KIT / "services/aisec_guard/aisec_guard/server.py").read_text(encoding="utf-8")
+        self.assertIn(f'VERSION = "{version}"', server)
+
+    def test_reports_and_the_command_line_say_which_kit_ran(self) -> None:
+        version = (KIT / "VERSION").read_text(encoding="utf-8").strip()
+        run = subprocess.run([sys.executable, str(KIT / "aisec.py"), "--version"], capture_output=True, text=True)
+        self.assertEqual(run.stdout.strip(), f"aisec-kit {version}")
+        sys.path.insert(0, str(KIT / "core"))
+        import gate_engine
+        self.assertIn(f"(aisec-kit {version}, policy p1)", gate_engine.render_markdown([], "p1", version))
+        self.assertIn("(policy p1)", gate_engine.render_markdown([], "p1"))
 
 
 if __name__ == "__main__":

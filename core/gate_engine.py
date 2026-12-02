@@ -884,13 +884,14 @@ def evaluate(policy: dict, root: Path, exceptions: list[dict], stage: str | None
     return [evaluate_gate(g, root, exceptions, today) for g in gates]
 
 
-def render_markdown(results: list[GateResult], policy_version: str) -> str:
+def render_markdown(results: list[GateResult], policy_version: str, kit_version: str | None = None) -> str:
     """The report a person reads: one row per gate, then each gate's detail and first ten open issues,
     accepted risks, and the decision."""
     icon = {"skipped": "N/A", "pass": "PASS", "fail": "FAIL", "advisory": "INFO",
             "missing_evidence": "MISSING", "malformed_evidence": "MALFORMED", "not_in_policy": "NOT IN POLICY",
             "risk_accepted": "RISK ACCEPTED"}
-    lines = [f"## AI security gates (policy {policy_version})", "",
+    ran_by = f"aisec-kit {kit_version}, " if kit_version else ""
+    lines = [f"## AI security gates ({ran_by}policy {policy_version})", "",
              "| Gate | Stage | Mode | Result | Open issues | Suppressed |", "| --- | --- | --- | --- | --- | --- |"]
     for r in results:
         lines.append(f"| {r.gate_id} | {r.stage} | {r.mode} | {icon[r.status]} | {len(r.issues)} | {len(r.suppressed)} |")
