@@ -6,6 +6,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "41 6 * * 1"   # weekly: new advisories for the kit's own locks (G3) and actions
   workflow_dispatch:
 
 permissions:

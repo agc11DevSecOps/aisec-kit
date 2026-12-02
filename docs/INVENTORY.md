@@ -32,6 +32,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | Path | What it is for | Used by | Tested by |
 | --- | --- | --- | --- |
 | `.github/workflows/aisec-kit.yml` | The reusable workflow clients call with one `uses:` line: PR gates on a hosted runner; supply chain and evaluation on a self-hosted one | Client repositories, the kit's CI | `test_reusable_workflow.py` |
+| `.github/dependabot.yml` | Weekly updates of the GitHub Actions the workflows pin by SHA, one grouped pull request, a week after release; why Python locks are checked by G3 instead | Dependabot | `test_packaging.py` |
 | `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, the G9 runner with AgentDojo, G6 with the real model tools, G8 against a CPU model, code quality targets (enforced), first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
 | `.aisec/profiles.json` | The kit's own profile declaration, for the gates on itself | `aisec.py` | The kit's gates on itself |
 | `.aisec/agents.manifest.json` | The kit's own agents, for G10 | G10 | The kit's gates on itself |

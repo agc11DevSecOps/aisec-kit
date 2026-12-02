@@ -1,0 +1,25 @@
+# Dependabot keeps the GitHub Actions the kit's workflows use up to date. Every action is pinned
+# by commit SHA with its version in a comment; Dependabot proposes the new SHA and version
+# together, as one weekly pull request, after a release has been public for a week (cooldown:
+# a compromised release is usually found and pulled within days).
+#
+# Python packages are not here on purpose: the locks are made with `uv pip compile
+# --generate-hashes`, and the kit checks them itself. G3 (OSV-Scanner) reads every lock on each
+# pull request and in the kit's weekly CI run; a new advisory fails it. To upgrade, edit the
+# input file, regenerate its lock with the command in its header, and open a pull request.
+# The Ollama image in ci.yml is pinned by digest and upgraded by hand the same way.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"
+    open-pull-requests-limit: 5
