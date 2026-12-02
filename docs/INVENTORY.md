@@ -31,7 +31,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | Path | What it is for | Used by | Tested by |
 | --- | --- | --- | --- |
 | `.github/workflows/aisec-kit.yml` | The reusable workflow clients call with one `uses:` line: PR gates on a hosted runner; supply chain and evaluation on a self-hosted one | Client repositories, the kit's CI | `test_reusable_workflow.py` |
-| `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, the G9 runner with AgentDojo, G6 with the real model tools, code quality targets (enforced), first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
+| `.github/workflows/ci.yml` | The kit's own CI: tests, aisec-guard end to end, the G9 runner with AgentDojo, G6 with the real model tools, G8 against a CPU model, code quality targets (enforced), first run on four platforms, gates on itself, DCO | GitHub Actions | `test_packaging.py` |
 | `.aisec/profiles.json` | The kit's own profile declaration, for the gates on itself | `aisec.py` | The kit's gates on itself |
 | `.aisec/agents.manifest.json` | The kit's own agents, for G10 | G10 | The kit's gates on itself |
 | `.aisec/mcp-gateway.json` | Declares the aisec-guard demo's gateway, for G15 on itself | G15 | The kit's gates on itself |
@@ -127,6 +127,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | --- | --- | --- | --- |
 | `tools/bootstrap.py` | One-time setup: Python 3.12 environment from the lock, pinned binaries, pre-commit hook, doctor | Users | `test_setup.py`, the first-run CI job |
 | `tools/pre_commit.py` | The pre-commit hook: doctor and PR gates (and the kit's tests, in the kit itself) | git | `test_setup.py` |
+| `tools/check_client_path.py` | CI: a client's run reached a verdict on the named gates (pass or fail on real evidence), e.g. G8 against a tiny CPU model | The "Client path with a CPU model" CI job | `test_packaging.py` |
 | `tools/install_binary.py` | Installs a pinned binary after checking its SHA-256 | `bootstrap.py`, CI | `test_install_binary.py` |
 | `tools/eval_runner.sh` | Registers a self-hosted runner for one evaluation job, then removes it | Operators | Review; proven on the reference runner |
 | `tools/spdx_headers.py` | Checks and adds the SPDX copyright and license header to the kit's own files | Contributors | `test_packaging.py` |
