@@ -33,3 +33,38 @@ single policy with file evidence, fail-closed, local by default:
   client of the `llm-app` or `mcp-agent` profile is never blocked by evidence it cannot produce.
 - **docs/REQUIREMENTS.md:** what each profile needs and what the kit supplies.
 - **docs/INVENTORY.md:** every file, what it is for, what uses it and what tests it, kept true by a test.
+
+### Hardening before the release
+
+Run on nine public LLM, agent and MCP repositories (crewAI, pydantic-ai, fastmcp,
+openai-agents-python, langgraph, the MCP Python SDK and reference servers, vanna, simonw/llm), and
+reviewed line by line. What changed:
+
+- **The report says which kit judged a run:** `"kit": "aisec-kit"` and `"kit_version"` in every
+  report, the version in the summary heading, `aisec.py --version`. One source: the `VERSION` file.
+  *If you parse reports:* the `kit` field said `aisec-pipeline` before.
+- **G1 at three depths, as secret scanning is usually run:** a pull request scans only the files it
+  changes (seconds, and it blocks); a push to main and a weekly schedule scan the whole repository
+  with a longer limit (`full_scan_job_minutes`); the first full picture is taken once on your
+  machine, with no limit. When git cannot tell what changed, G1 scans everything: it never passes
+  silently. Before, a full scan of a large repository (640 MB of documentation) timed out and
+  blocked every pull request.
+- **G1 on an existing repository:** docs/QUICKSTART.md shows how to start in ratchet mode, so the
+  candidates already there (16 to almost 9,000 per repository measured, almost all placeholders and
+  checksums) do not block, and a new secret does.
+- **G2 Bandit never crashes:** when Bandit cannot write a report for a file (Bandit 1.9 fails on an
+  unpaired surrogate), the file is isolated and listed and the rest is judged. Files Bandit cannot
+  parse (templates with `{{ }}`) are listed on the gate, not skipped silently; Opengrep and G1
+  still read them. The evidence keeps locations, not copies of your code: 72 MB became 30 MB on
+  the largest repository.
+- **Bandit's threshold stays at HIGH**, now on data: 21 findings in nine repositories, all worth a
+  look; MEDIUM would add over 200, mostly noise.
+- **Dates in UTC:** exceptions, disabled gates and review freshness expire at the same moment on a
+  laptop and on a CI runner.
+- **A step's time limit can be a variable** (for example `secrets_timeout`); an invalid one is a
+  configuration error before anything runs.
+- **Tested with the real tools:** G6 signs a model with model-signing, changes a byte, tries
+  another key and scans a pickle that would run a command, with ModelScan; a CI job runs the
+  evaluation stage (G8) against a small model on CPU, the path of a client without a GPU.
+- **The kit's own code:** no function above complexity 15, every public function documented,
+  test coverage above 85%, ruff at zero. CI keeps all four (`tools/quality.py --enforce`).
