@@ -45,7 +45,8 @@ cleanup() {
 command -v gh >/dev/null || { echo "eval_runner: gh is not installed" >&2; exit 2; }
 [ -n "$REPO" ] || { echo "eval_runner: run it inside the repository, or set AISEC_REPO=owner/repo" >&2; exit 2; }
 gh auth status >/dev/null 2>&1 || { echo "eval_runner: gh is not logged in" >&2; exit 2; }
-sudo -u "$RUNNER_USER" test -x "$RUNNER_DIR/run.sh" || { echo "eval_runner: no runner in $RUNNER_DIR" >&2; exit 2; }
+id "$RUNNER_USER" >/dev/null 2>&1 || { echo "eval_runner: no user $RUNNER_USER; create it once: docs/QUICKSTART.md, section 5, \"The evaluation runner\"" >&2; exit 2; }
+sudo -u "$RUNNER_USER" test -x "$RUNNER_DIR/run.sh" || { echo "eval_runner: no runner in $RUNNER_DIR; install it once: docs/QUICKSTART.md, section 5, \"The evaluation runner\". Do not install it as a service" >&2; exit 2; }
 
 if registered; then
   echo "eval_runner: removing the previous (persistent) registration"
