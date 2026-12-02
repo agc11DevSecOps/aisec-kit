@@ -95,6 +95,13 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(check_client_path.unjudged(report, ["G9", "G10"]),
                          ["G9: missing_evidence", "G10: not in the report"])
 
+    def test_dependabot_updates_the_pinned_actions_and_the_kit_checks_its_locks_weekly(self) -> None:
+        bot = yaml.safe_load((KIT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        actions = next(u for u in bot["updates"] if u["package-ecosystem"] == "github-actions")
+        self.assertGreaterEqual(actions["cooldown"]["default-days"], 7)
+        ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        self.assertTrue(ci[True]["schedule"])  # PyYAML reads the `on:` key as True
+
     def test_ci_runs_g6_with_the_real_model_tools(self) -> None:
         # Elsewhere test_g6_real_tools is skipped; in CI a missing tool must fail, never skip.
         ci = yaml.safe_load((KIT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
