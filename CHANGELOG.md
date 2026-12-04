@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-05)
 
 First release as a product. Security gates for AI applications, agents and models, run from a
 single policy with file evidence, fail-closed, local by default:
