@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- README: emblem, badges, the real output of a blocked pull request, and diagrams of the stages, the decision, the CI integration and the MCP and agent checks.
+- QUICKSTART: an evaluation job that waits for a runner, why, and how to continue or cancel it.
+
 ## 1.0.0 (2026-12-05)
 
 First release as a product. Security gates for AI applications, agents and models, run from a

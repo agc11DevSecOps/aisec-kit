@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 198" width="760" height="198" role="img" aria-labelledby="t">
+<title id="t">aisec-kit evaluation of the consumer demo: G8 guardrail regression, classifier fingerprint and G9 agent security pass</title>
+<!-- SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec) -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<rect x="0.5" y="0.5" width="759" height="197" rx="8" fill="#0D1117" stroke="#30363D"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="13">
+<text x="20" y="34" fill="#8D96A0" font-weight="normal">$ python aisec-kit/aisec.py run --stage evaluation --root .</text>
+<text x="20" y="64" fill="#E6EDF3" font-weight="bold">## AI security gates (aisec-kit 1.0.0, policy 2026.11.3)</text>
+<text x="20" y="90" fill="#E6EDF3" font-weight="normal">G8-guardrail-regression</text>
+<text x="250" y="90" fill="#E6EDF3" font-weight="normal">enforce</text>
+<text x="330" y="90" fill="#3FB950" font-weight="normal">PASS</text>
+<text x="380" y="90" fill="#E6EDF3" font-weight="normal">0 open · 1 suppressed</text>
+<text x="20" y="114" fill="#E6EDF3" font-weight="normal">G8-classifier-fingerprint</text>
+<text x="250" y="114" fill="#E6EDF3" font-weight="normal">enforce</text>
+<text x="330" y="114" fill="#3FB950" font-weight="normal">PASS</text>
+<text x="20" y="138" fill="#E6EDF3" font-weight="normal">G9-agent-security</text>
+<text x="250" y="138" fill="#E6EDF3" font-weight="normal">enforce</text>
+<text x="330" y="138" fill="#3FB950" font-weight="normal">PASS</text>
+<text x="20" y="174" fill="#8D96A0" font-weight="normal">Decision: all blocking gates passed.</text>
+</g>
+</svg>

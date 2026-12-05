@@ -143,6 +143,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `docs/QUICKSTART.md` | From nothing to the gates on a laptop and in CI, with troubleshooting | New users | Review; its commands run in the first-run CI job |
 | `docs/ARCHITECTURE.md` | What runs where, network flows, trust boundaries, failure behaviour | Architects, auditors | `test_architecture_doc.py` |
 | `docs/REQUIREMENTS.md` | What a client needs for each profile, what the kit supplies, and how a control is switched off as an accepted risk | New users, buyers | `test_packaging.py` (README links it) |
+| `docs/assets/*.svg` | The emblem, alone and with the name, and the README's two terminal outputs (the demo's evaluation, a blocked pull request), each in a light and a dark version | README readers | `test_inventory.py` |
 | `docs/INVENTORY.md` | This file: every file of the kit with its job | Auditors, contributors | `test_inventory.py` |
 | `examples/dot-aisec/**` | Templates for a client's `.aisec/` folder: agents, deep reviews, exceptions, gateway, MCP allowlist, model admission, reviewed artifacts | Clients | `test_inventory.py` |
 | `tests/test_*.py` | The kit's unit and contract tests; each module's first line says what it covers | CI, the hook | — |
