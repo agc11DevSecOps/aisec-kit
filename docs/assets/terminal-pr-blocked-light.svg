@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 489" width="760" height="489" role="img" aria-labelledby="t">
+<title id="t">Real output of aisec-kit: a pull request blocked by G1 secrets and G12 MCP configuration</title>
+<!-- SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec) -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<rect x="0.5" y="0.5" width="759" height="488" rx="8" fill="#F6F8FA" stroke="#D1D9E0"/>
+<rect x="0.5" y="0.5" width="759" height="30" rx="8" fill="#EAEEF2"/><path d="M1 30.5 H759" stroke="#D1D9E0"/>
+<circle cx="18" cy="15.5" r="5" fill="#FF5F57"/><circle cx="34" cy="15.5" r="5" fill="#FEBC2E"/><circle cx="50" cy="15.5" r="5" fill="#28C840"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="13">
+<text x="20" y="56" fill="#59636E" font-weight="normal">$ python aisec.py run --stage pr --root .</text>
+<text x="20" y="84" fill="#1F2328" font-weight="bold">## AI security gates (aisec-kit 1.0.0, policy 2026.11.3)</text>
+<text x="20" y="110" fill="#1F2328" font-weight="normal">G0-pipeline</text>
+<text x="330" y="110" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="110" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="131" fill="#1F2328" font-weight="normal">G1-secrets</text>
+<text x="330" y="131" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="131" fill="#CF222E" font-weight="bold">FAIL</text>
+<text x="520" y="131" fill="#CF222E" font-weight="normal">3 open</text>
+<text x="20" y="152" fill="#1F2328" font-weight="normal">G2-sast</text>
+<text x="330" y="152" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="152" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="173" fill="#1F2328" font-weight="normal">G2-sast-bandit</text>
+<text x="330" y="173" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="173" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="194" fill="#1F2328" font-weight="normal">G3-dependencies</text>
+<text x="330" y="194" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="194" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="215" fill="#1F2328" font-weight="normal">G3-dependencies-pip-audit</text>
+<text x="330" y="215" fill="#59636E" font-weight="normal">advisory</text>
+<text x="430" y="215" fill="#9A6700" font-weight="bold">N/A</text>
+<text x="20" y="236" fill="#1F2328" font-weight="normal">G7-reviewed-artifacts</text>
+<text x="330" y="236" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="236" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="257" fill="#1F2328" font-weight="normal">G10-rule-of-two</text>
+<text x="330" y="257" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="257" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="278" fill="#1F2328" font-weight="normal">G11-agents-in-ci</text>
+<text x="330" y="278" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="278" fill="#1A7F37" font-weight="bold">PASS</text>
+<text x="20" y="299" fill="#1F2328" font-weight="normal">G12-mcp-config</text>
+<text x="330" y="299" fill="#59636E" font-weight="normal">enforce</text>
+<text x="430" y="299" fill="#CF222E" font-weight="bold">FAIL</text>
+<text x="520" y="299" fill="#CF222E" font-weight="normal">1 open</text>
+<text x="20" y="320" fill="#1F2328" font-weight="normal">G13-llm-reliability</text>
+<text x="330" y="320" fill="#59636E" font-weight="normal">advisory</text>
+<text x="430" y="320" fill="#9A6700" font-weight="bold">MISSING</text>
+<text x="20" y="349" fill="#CF222E" font-weight="normal">G1-secrets  HIGH  secret:AWS Access Key  app/settings.py:3</text>
+<text x="20" y="370" fill="#CF222E" font-weight="normal">G1-secrets  HIGH  secret:Base64 High Entropy String  app/settings.py:3</text>
+<text x="20" y="391" fill="#CF222E" font-weight="normal">G1-secrets  HIGH  secret:Secret Keyword  app/settings.py:3</text>
+<text x="20" y="412" fill="#CF222E" font-weight="normal">G12-mcp-config  HIGH  mcp-guard:unpinned-package  .mcp.json:files</text>
+<text x="20" y="443" fill="#CF222E" font-weight="bold">Decision: blocked by G1-secrets, G12-mcp-config.</text>
+<text x="20" y="465" fill="#59636E" font-weight="normal">exit code 1</text>
+</g>
+</svg>

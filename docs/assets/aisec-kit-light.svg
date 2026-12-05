@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="t">
+<title id="t">aisec-kit: a shield with a gate control</title>
+<!-- SPDX-FileCopyrightText: 2026 Alberto Galán (Neocupsec) -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<path d="M64 10 L106 24 V58 C106 88 88 108 64 118 C40 108 22 88 22 58 V24 Z" fill="none" stroke="#127152" stroke-width="6" stroke-linejoin="round"/>
+<rect x="43" y="44" width="8" height="38" rx="2" fill="#127152"/>
+<rect x="77" y="44" width="8" height="38" rx="2" fill="#127152"/>
+<rect x="60" y="34" width="8" height="58" rx="2.5" fill="#4F3FD0"/>
+<circle cx="64" cy="62" r="7.5" fill="#FFFFFF" stroke="#4F3FD0" stroke-width="4"/>
+</svg>

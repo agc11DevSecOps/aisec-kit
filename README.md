@@ -1,16 +1,146 @@
-# aisec-kit
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aisec-kit-hero-dark.svg">
+    <img src="docs/assets/aisec-kit-hero-light.svg" alt="aisec-kit" width="320">
+  </picture>
+</p>
 
-**Security gates for AI applications, agents and models**, by Alberto Galán · Neocupsec. Version 1.0.0 (CHANGELOG.md).
+<p align="center">
+  Security gates for AI applications, agents and models. One pinned line<br>
+  in your CI; evidence-based verdicts that fail closed.
+</p>
 
-A portable security pipeline for LLM applications, RAG, MCP agents, coding agents in CI and self-hosted models. One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins: every gate reads file evidence, decides from one policy, and fails closed.
+<p align="center">
+  <a href="https://github.com/agc11DevSecOps/aisec-kit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/agc11DevSecOps/aisec-kit/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/agc11DevSecOps/aisec-kit/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/agc11DevSecOps/aisec-kit"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776AB">
+  <img alt="Test coverage 85%, enforced in CI" src="https://img.shields.io/badge/coverage-85%25-4C9A2A">
+  <img alt="Gates G0 to G15" src="https://img.shields.io/badge/gates-G0%E2%80%93G15-5B4BD6">
+</p>
+
+<p align="center">
+  <a href="docs/QUICKSTART.md">Quickstart</a> ·
+  <a href="#gates">Gates</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="https://github.com/agc11DevSecOps/aisec-consumer-demo">Demo</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-evaluation-dark.svg">
+    <img src="docs/assets/terminal-evaluation-light.svg" alt="aisec-kit evaluation of the consumer demo: G8 guardrail regression, classifier fingerprint and G9 agent security pass" width="760">
+  </picture>
+</p>
+
+AI applications fail in ways classic scanners do not look for: instructions hidden in a tool result, an MCP server pulled at whatever version is latest, a coding agent in CI that reads untrusted text while holding a write token, a model nobody checked before loading it. aisec-kit runs the same gates for these on a laptop, in GitHub Actions, GitLab CI or Jenkins, and blocks the merge when the evidence is not there.
+
+Above, the evaluation of the [consumer demo](https://github.com/agc11DevSecOps/aisec-consumer-demo), a guarded chat app: 21 attacks three times each against a local model, one justified exception, and AgentDojo for G9. Below, a pull request that adds an unpinned MCP server and a pasted cloud key (synthetic: the public AWS example key), as the kit reports it:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-pr-blocked-dark.svg">
+    <img src="docs/assets/terminal-pr-blocked-light.svg" alt="aisec-kit output: G1 secrets and G12 MCP configuration fail, the decision is blocked, exit code 1" width="760">
+  </picture>
+</p>
 
 - **Start here:** docs/QUICKSTART.md, from nothing to the gates on a laptop and in GitHub Actions, with troubleshooting.
-- **Use it in CI:** one `uses:` line in your workflow, pinned by commit SHA (QUICKSTART, section 5).
 - **Architecture:** docs/ARCHITECTURE.md.
 - **What you need, profile by profile, and what the kit supplies:** docs/REQUIREMENTS.md.
 - **Every file and what it is for:** docs/INVENTORY.md.
 - **License:** Apache-2.0 (LICENSE); third-party material and its licenses in NOTICE.
 - **Security reports:** privately through GitHub, see SECURITY.md.
+
+## How it works
+
+Every change goes through the same stages. The cheap, deterministic gates run on every pull request; the model-backed evaluations run on demand, on a runner you control.
+
+```mermaid
+flowchart LR
+  commit["Commit<br/>pre-commit hook, optional"] --> pr["Pull request<br/>stage pr, hosted runner"]
+  pr -->|"G0 G1 G2 G3 G7 G10 G11 G12 G13 G15"| merge{"Merge?"}
+  merge -->|"all blocking gates pass"| main["main and weekly<br/>G1 scans the whole repository"]
+  merge -->|"a gate fails"| fix["Fix, exclude with a reason,<br/>or an expiring exception"]
+  main --> evaluate["On demand, ephemeral runner<br/>supply_chain G6, evaluation G8 G9"]
+  evaluate --> release["Release<br/>G14 deep reviews up to date"]
+```
+
+Producers only write evidence. One engine decides, from files, with no network:
+
+```mermaid
+flowchart LR
+  subgraph producers["Producers: write files, decide nothing"]
+    scanners["zizmor, detect-secrets,<br/>Opengrep, Bandit, OSV-Scanner"]
+    reviews["mcp_guard, agent_ci_guard,<br/>hash_manifest, gateway_guard"]
+    evals["guardrail regression,<br/>AgentDojo, ModelScan"]
+  end
+  producers -->|"evidence files"| engine["core/gate_engine.py<br/>no network, no subprocess"]
+  policy["policy.json"] --> engine
+  exceptions["exceptions.json<br/>approved, with an expiry"] --> engine
+  engine -->|"every blocking gate passed"| pass["exit 0<br/>report with SHA-256 per evidence file"]
+  engine -->|"open finding or missing evidence"| block["exit 1<br/>the merge is blocked"]
+```
+
+## Use it in CI
+
+One workflow file in your repository calls the kit's reusable workflow, pinned by commit SHA. Nothing changes in your code.
+
+```mermaid
+flowchart LR
+  subgraph yours["Your repository"]
+    workflow[".github/workflows/aisec.yml<br/>one uses: line"]
+    config[".aisec/<br/>profiles, policy, exceptions"]
+  end
+  workflow -->|"pinned by SHA"| reusable["aisec-kit<br/>reusable workflow"]
+  config --> reusable
+  reusable --> hosted["GitHub-hosted runner<br/>pr gates, every pull request"]
+  reusable -.->|"run_evaluation: true"| own["Your ephemeral runner<br/>models stay on your machine"]
+  hosted --> required["Required check<br/>a red gate blocks the merge"]
+```
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  aisec:
+    uses: agc11DevSecOps/aisec-kit/.github/workflows/aisec-kit.yml@10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # v1.0.0
+    with:
+      kit_repository: "agc11DevSecOps/aisec-kit"
+      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # the same SHA as in uses:
+```
+
+QUICKSTART section 5 covers the weekly schedule, the evaluation runner and the variables. A working consumer: [agc11DevSecOps/aisec-consumer-demo](https://github.com/agc11DevSecOps/aisec-consumer-demo).
+
+## MCP and agent security
+
+An agent with MCP tools is checked twice: its configuration before it merges, and every tool result while it runs.
+
+```mermaid
+flowchart TB
+  subgraph before["Before the merge: pull request gates"]
+    direction LR
+    g12["G12 mcp_guard<br/>pinned packages, no plain HTTP,<br/>no inline secrets, reviewed servers"]
+    g7["G7 reviewed artifacts<br/>prompts, skills and tool descriptors hash-pinned"]
+    g10["G10 Rule of Two<br/>never untrusted input, sensitive data<br/>and outside actions together"]
+    g15["G15 gateway_guard<br/>agents reach MCP only through<br/>agentgateway with aisec-guard"]
+  end
+  subgraph runtime["While it runs"]
+    agent["Agent"] -->|"tools/call"| gateway["agentgateway"]
+    gateway --> server["MCP server"]
+    server -->|"tool result"| gateway
+    gateway -->|"screen the result"| guard["aisec-guard<br/>denied tools blocked, results cleaned,<br/>any error denies"]
+  end
+  subgraph ondemand["On demand"]
+    g9["G9 AgentDojo<br/>injections planted in tool results"]
+  end
+  before --> runtime
+  ondemand -.->|"measures"| runtime
+```
 
 ## Design rules
 
@@ -104,7 +234,7 @@ python -m unittest discover -b -s tests    # needs PyYAML only (in the tool envi
 
 ## Verified and not verified
 
-Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from a separate consumer repository against a private kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model and against a guarded chat app, 21 attacks three times each; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the evaluation stage against a small model on CPU, the path of a client without a GPU (CI); G6 with the real model-signing and ModelScan on a synthetic model (CI); the pull-request gates on nine public LLM, agent and MCP repositories, which led to the G1 and Bandit changes in CHANGELOG.md; the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
+Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from separate consumer repositories against the public kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model and against a guarded chat app, 21 attacks three times each; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the evaluation stage against a small model on CPU, the path of a client without a GPU (CI); G6 with the real model-signing and ModelScan on a synthetic model (CI); the pull-request gates on nine public LLM, agent and MCP repositories, which led to the G1 and Bandit changes in CHANGELOG.md; the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
 
 Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, GitLab and Jenkins on real runners (through the CLI; no templates yet), and false-positive rates measured systematically beyond those nine repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
 
