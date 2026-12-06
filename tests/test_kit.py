@@ -534,3 +534,16 @@ class PolicyDriftCliTests(unittest.TestCase):
             gates = {g["gate_id"]: g["status"] for g in
                      json.loads((root / "reports/aisec/report-pr.json").read_text())["gates"]}
             self.assertEqual(gates["G0-pipeline"], "not_in_policy")
+
+
+class ToolVersionTests(unittest.TestCase):
+    """The report names the version of each tool that produced evidence."""
+
+    def test_the_line_naming_the_tool_wins(self) -> None:
+        bandit = ["bandit 1.9.4", "  python version = 3.12.3 (main) [GCC 13.3.0]"]
+        self.assertEqual(aisec.version_line(bandit, "bandit"), "bandit 1.9.4")
+        osv = ["scanned nothing", "osv-scanner version: 2.7.1", "commit: abc"]
+        self.assertEqual(aisec.version_line(osv, "osv-scanner"), "osv-scanner version: 2.7.1")
+        self.assertEqual(aisec.version_line(["1.5.0"], "detect-secrets"), "1.5.0")
+        self.assertEqual(aisec.version_line(["build 7", "Version 3"], "tool"), "Version 3")
+        self.assertIsNone(aisec.version_line([], "tool"))
