@@ -73,4 +73,4 @@ When a control does not fit, the repository's `.aisec/policy.json` can list it u
 
 Every field is required, and the owner cannot approve their own (unless `single_maintainer` is
 true). Every report shows the gate as **RISK ACCEPTED** with its reason, owner, approver and expiry.
-After the expiry date the gate blocks again until it is restored or the acceptance is renewed.
+After the expiry date the gate blocks again until it is restored or the acceptance is renewed. Setting a kit gate to `advisory` in the repository's policy is not a way around this: the run reports it as **NOT IN POLICY** and blocks.

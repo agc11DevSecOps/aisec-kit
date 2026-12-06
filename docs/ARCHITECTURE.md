@@ -48,7 +48,7 @@ flowchart LR
   subgraph DEV["Developer machine (Linux, macOS or WSL2; any editor or coding agent)"]
     hook["pre-commit hook<br/>doctor, PR gates"]
   end
-  subgraph CI["CI (GitHub Actions; GitLab and Jenkins through the same CLI)"]
+  subgraph CI["CI (GitHub Actions)"]
     repo["Repositories<br/>kit, client"]
     hosted["Hosted runner<br/>one VM per job"]
     secrets["CI secrets"]
@@ -103,9 +103,9 @@ client repository, where clean code must pass and a planted synthetic key must b
 
 | CI system | State |
 | --- | --- |
-| GitHub Actions | Reusable workflow, pinned by commit SHA; proven from a separate consumer repository against a private kit |
-| GitLab CI | `aisec.py run --stage pr` in a job; a template comes with 1.1, once proven on a real runner |
-| Jenkins or any other | `aisec.py run --stage pr` and the exit code (0 pass, 1 block, 2 configuration) are the whole interface; no template yet |
+| GitHub Actions | Reusable workflow, pinned by commit SHA; proven from separate consumer repositories against the public kit |
+| GitLab CI | Planned for 1.1: a template, once proven on a real runner |
+| Jenkins | Planned for 1.1, once proven on a real runner |
 
 ## 5. Editors and coding agents
 
@@ -311,4 +311,4 @@ product; it is one concrete instance of section 3.
 | Model endpoint | Ollama on loopback with qwen3:8b as the reviewer, and Prompt Guard as the classifier |
 | Hardware | A laptop GPU; the operator caps its clock during long evaluations to keep it below 85 °C, which only trades speed for temperature |
 | Remote model API | OpenCode Console (zero retention), for G9 with synthetic AgentDojo data only |
-| CI | GitHub Actions on private repositories: `aisec-kit`, a consumer demo and the author's lab |
+| CI | GitHub Actions: the public `aisec-kit` and `aisec-consumer-demo`, and the author's private lab |

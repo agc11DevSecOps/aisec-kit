@@ -209,10 +209,19 @@ def tool_version(argv: list[str] | None, env: dict[str, str]) -> str | None:
         out = subprocess.run(argv, capture_output=True, text=True, timeout=30, env=env, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    lines = (out.stdout or out.stderr).strip().splitlines()
-    # Most tools print one line; multi-line ones (osv-scanner) name the version on a line saying so.
-    named = [line for line in lines if "version" in line.lower()]
-    return (named[0] if named else lines[-1])[:120] if lines else None
+    return version_line((out.stdout or out.stderr).strip().splitlines(), Path(argv[0]).name)
+
+
+def version_line(lines: list[str], tool: str) -> str | None:
+    """The line that states the tool's version: one naming the tool, else one saying "version", else the last.
+
+    Bandit prints "bandit 1.9.4" and then "python version = ...": the line naming the tool wins.
+    """
+    for wanted in (lambda line: tool.lower() in line.lower(), lambda line: "version" in line.lower()):
+        named = [line for line in lines if wanted(line)]
+        if named:
+            return named[0].strip()[:120]
+    return lines[-1].strip()[:120] if lines else None
 
 
 def blocking_gates_of(step: dict, policy: dict, root: Path, exceptions: list, stage: str, today, profiles,
@@ -453,7 +462,10 @@ def _gate_results(policy: dict, explicit_policy: bool, policy_path: Path, root: 
     if not explicit_policy and policy_path.resolve() != DEFAULT_POLICY.resolve():
         # The repository's own copy (.aisec/policy.json) must not silently drop gates added to the kit
         # later. An explicit --policy is the operator's choice and is taken as given.
-        results += gate_engine.gates_missing_from(policy, kit_policy, stage, profiles, today)
+        floor = gate_engine.gates_missing_from(policy, kit_policy, stage, profiles, today)
+        # A gate the repository relaxed to advisory is reported once, as the floor's blocking row.
+        relaxed = {r.gate_id for r in floor}
+        results = [r for r in results if r.gate_id not in relaxed] + floor
     return results + gate_engine.accepted_risks(policy, kit_policy, stage, profiles, today)
 
 

@@ -397,6 +397,15 @@ class PolicyDriftTests(unittest.TestCase):
         self.assertEqual([r.gate_id for r in ge.gates_missing_from(self.local(), self.KIT, "evaluation", set())],
                          ["G8"])
 
+    def test_an_enforcing_kit_gate_relaxed_to_advisory_blocks(self) -> None:
+        relaxed = dict(self.KIT["gates"][1], mode="advisory")
+        missing = ge.gates_missing_from(self.local(gates=[self.KIT["gates"][0], relaxed]), self.KIT, "pr", {"mcp-agent"})
+        self.assertEqual([(r.gate_id, r.status, r.blocks) for r in missing], [("G15", "not_in_policy", True)])
+        self.assertIn("set to advisory", missing[0].detail)
+        kit_advisory = dict(self.KIT["gates"][2])  # a gate the kit itself ships as advisory stays as it is
+        self.assertEqual(ge.gates_missing_from(self.local(gates=[self.KIT["gates"][0], kit_advisory]), self.KIT,
+                                               "pr", {"llm-app"}), [])
+
     TODAY = dt.date(2026, 11, 25)
     ACCEPTED = {"id": "G15", "reason": "no MCP agents in this repository", "owner": "alice",
                 "approved_by": "bob", "expires": "2027-02-01"}

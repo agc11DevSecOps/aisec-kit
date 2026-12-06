@@ -718,7 +718,7 @@ def accepted_risks(policy: dict, reference: dict, stage: str | None, profiles: s
 
 def gates_missing_from(policy: dict, reference: dict, stage: str | None,
                        profiles: set[str] | None = None, today: dt.date | None = None) -> list[GateResult]:
-    """Enforcing gates of the kit's policy that a repository's own policy neither defines nor disables.
+    """Enforcing gates of the kit's policy that a repository's own policy does not enforce or disable.
 
     A repository policy is a copy of the kit's; without this check, gates added in later kit
     versions would silently never run there. Each one blocks until it is copied in or listed
@@ -727,15 +727,22 @@ def gates_missing_from(policy: dict, reference: dict, stage: str | None,
     today = today or utc_today()
     expired = {d["id"]: d["expires"] for d in policy.get("disabled_gates", [])
                if dt.date.fromisoformat(d["expires"]) < today}
-    own = {g["id"] for g in policy["gates"]} | {d["id"] for d in policy.get("disabled_gates", [])} - set(expired)
+    # A kit gate relaxed to advisory is a downgrade too: it counts as missing, never as present.
+    relaxed = {g["id"] for g in policy["gates"] if g.get("mode") != "enforce"}
+    own = ({g["id"] for g in policy["gates"]} - relaxed) | {d["id"] for d in policy.get("disabled_gates", [])} - set(expired)
     results = []
     for gate in reference["gates"]:
         if gate["mode"] != "enforce" or gate["id"] in own or not _applies(gate, stage, profiles):
             continue
-        detail = (f"disabled_gates entry expired on {expired[gate['id']]}: the gate blocks again until it is "
-                  "restored or its acceptance renewed" if gate["id"] in expired else
-                  "enforcing gate of the kit's policy is missing from this repository's policy: "
-                  "copy it in, or list it under disabled_gates as an accepted risk")
+        if gate["id"] in expired:
+            detail = (f"disabled_gates entry expired on {expired[gate['id']]}: the gate blocks again until it is "
+                      "restored or its acceptance renewed")
+        elif gate["id"] in relaxed:
+            detail = ("an enforcing gate of the kit is set to advisory in this repository's policy: keep it "
+                      "enforcing, or list it under disabled_gates as an accepted risk")
+        else:
+            detail = ("enforcing gate of the kit's policy is missing from this repository's policy: "
+                      "copy it in, or list it under disabled_gates as an accepted risk")
         results.append(GateResult(gate["id"], gate["stage"], "enforce", "not_in_policy", gate["evidence"], detail=detail))
     return results
 

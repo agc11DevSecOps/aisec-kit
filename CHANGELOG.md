@@ -1,9 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-05)
 
-- README: emblem, badges, the real output of a blocked pull request, and diagrams of the stages, the decision, the CI integration and the MCP and agent checks.
-- QUICKSTART: an evaluation job that waits for a runner, why, and how to continue or cancel it.
+- GitLab CI and Jenkins are no longer presented as supported: neither has been proven on a real runner. Both are planned for 1.1.
+- Security: a repository's policy could set an enforcing kit gate to `advisory` and stop it blocking, with no reason or approver on record. Such a gate now blocks as NOT IN POLICY; relaxing a kit gate goes through `disabled_gates`, as an accepted risk with an owner, an approver and an expiry.
+- Security: filelock 4.3.0 in the tool and agent-evaluation locks (#1). It closes 30 advisories about locks shared between processes or users on one machine; CI runners are single-use, so the kit's own exposure was low.
+- README: emblem, badges, real output and diagrams; reorganised like the open-source tools around it: why, a three-step quick start (the workflow alone already runs six gates), how it works and what runs when, profiles, gates, tuning without hiding anything, running it locally, documentation, and what is verified.
+- QUICKSTART: an evaluation job that waits for a runner, why, and how to continue or cancel it; Ollama on the evaluation host with `OLLAMA_NO_CLOUD=1`.
+- Reports: Bandit's version was recorded as the Python version line it prints second; the line naming the tool now wins.
+- QUICKSTART and ARCHITECTURE: the kit is public, so the CI example needs no token and uses the real repository and SHA; a private copy of the kit keeps its two extra steps as a note. Step 2 now says where to get the kit.
+- README: the examples in `.aisec/` pass as they are, so the quick start says to replace the example agent and to pin your prompts, with the command.
+- Branches: changes go to `develop` first, where a push gets the full CI run (the four operating systems, the CPU client path, G6); `main` receives `develop` when it is proven. Dependabot targets `develop`.
+- CI: the CPU client-path job runs Ollama with its cloud features off, and its step and summary say that G8 blocking the tiny model is the expected result.
 
 ## 1.0.0 (2026-12-05)
 
