@@ -91,7 +91,7 @@ Then make the examples yours, because they pass as they are and would check noth
 - `.aisec/agents.manifest.json` describes an example agent: replace it with your agents and what each session can do (G10).
 - `.aisec/reviewed_artifacts.json` starts empty: list your system prompts and skills, then pin them after review with `python3 ~/aisec-kit/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update`. From then on, a changed prompt blocks until someone reviews and pins it again (G7).
 
-What each profile asks of you: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+What each profile asks of you: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). `aisec.py doctor --stage evaluation` names any variable a declared profile still needs, such as the endpoint G8 tests, before a run blocks on it.
 
 **3. Make it required.** In the repository settings, protect `main` and require the check `aisec / AI security gates`. From then on a red gate blocks the merge.
 

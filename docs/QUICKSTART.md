@@ -48,11 +48,20 @@ cp -r ~/aisec-kit/examples/dot-aisec /path/to/your/repo/.aisec
 
 What each profile asks of you, and what the kit supplies, is in docs/REQUIREMENTS.md. Then, in `.aisec/`:
 
-- `profiles.json`: which profiles apply (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`).
-  Profile gates only run when declared, and then their evidence is mandatory.
-- `agents.manifest.json`: your agents, for G10 (Rule of Two).
-- `vars.json`: `{"requirements": "requirements.txt"}` so G3 audits your dependencies.
+- Create `profiles.json` with the profiles that apply, for example `{"profiles": ["llm-app"]}`
+  (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`). Profile gates only run when declared,
+  and then their evidence is mandatory. Without it only the six gates for every repository run.
+- Edit `agents.manifest.json`: it describes an example agent, and G10 judges whatever is there.
+  Replace it with your agents.
+- Edit `reviewed_artifacts.json`: it starts empty, so G7 pins nothing until you list your system
+  prompts and skills and pin them after review:
+  `python3 ~/aisec-kit/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update`.
+- Create `vars.json` with `{"requirements": "requirements.txt"}` so pip-audit (G3, advisory) reads
+  your requirements; OSV-Scanner (G3) finds the lockfiles on its own.
 - `mcp-gateway.json`, `mcp.allowlist.json`: only with the `mcp-agent` profile.
+
+`aisec.py doctor --stage evaluation` names any variable a declared profile still needs
+(`eval_target` for G8, `agent_model` for G9) before a run blocks on it.
 
 Keep the kit's policy unless you need exclusions. A `.aisec/policy.json` of your own
 must still contain every enforcing gate of the kit, or list it in `disabled_gates` as an
@@ -99,7 +108,8 @@ findings to none, and a token added afterwards blocked at once. Later, `detect-s
 .secrets.baseline` marks each entry, and removing `accept_unaudited_baseline` returns to
 strict: only audited entries are skipped.
 
-From now on every `git commit` runs the doctor, the kit's tests and the PR gates.
+From now on every `git commit` runs the doctor and the PR gates, the same command as CI, so a
+commit the hook lets through is one CI lets through. (The kit's own tests run only on commits to the kit.)
 Skip once, deliberately, with `git commit --no-verify`.
 
 ### Secrets: the first full picture, then every change
@@ -204,7 +214,7 @@ out of its reach), and Python 3.12 must be on its `PATH`.
 Each evaluation, from the calling repository, with `gh` logged in:
 
 ```bash
-<kit folder>/tools/eval_runner.sh        # terminal 1: registers for one job and waits
+~/aisec-kit/tools/eval_runner.sh         # terminal 1: registers for one job and waits
 gh workflow run <your workflow>.yml      # terminal 2: run_evaluation must be true for this run
 ```
 

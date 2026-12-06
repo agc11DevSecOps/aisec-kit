@@ -106,6 +106,17 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("[missing] modelscan", models)
         self.assertIn("requirements-model-tools-lock.txt", models)
 
+    def test_a_variable_an_enforcing_profile_gate_needs_is_missing_not_skipped(self) -> None:
+        with mock.patch.object(aisec, "LOCK_PYTHON", CURRENT):
+            code, out = self.doctor("--stage", "evaluation", "--profiles", "mcp-agent", path=sys.executable)
+            _, plain = self.doctor("--stage", "evaluation", path=sys.executable)
+            _, advisory = self.doctor("--profiles", "coding-agent")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[missing] guardrail-regression: variable not set: eval_target", out)
+        self.assertIn("set agent_model in .aisec/vars.json", out)
+        self.assertNotIn("guardrail-regression", plain)  # no profile declared: G8 does not apply
+        self.assertIn("[skip   ] llm-reliability", advisory)  # G13 is advisory: skipping it blocks nothing
+
     def test_an_environment_that_drifted_from_the_lock_is_named_with_its_fix(self) -> None:
         sys.path.insert(0, str(KIT / "producers"))
         import env_drift
@@ -238,14 +249,14 @@ class HookChecksTest(unittest.TestCase):
         labels = [label for label, _ in pre_commit.checks_for(KIT)]
         self.assertEqual(labels[:3], ["environment (aisec.py doctor)", "kit tests", "PR gates"])
 
-    def test_the_gates_use_the_repository_policy_and_exceptions(self) -> None:
+    def test_the_gates_run_exactly_as_in_ci(self) -> None:
+        """No --policy: aisec.py picks .aisec/policy.json itself and checks it against the kit's policy."""
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".aisec").mkdir()
             for name in ("policy.json", "exceptions.json"):
                 (Path(tmp) / ".aisec" / name).write_text("{}", encoding="utf-8")
             gates = dict(pre_commit.checks_for(Path(tmp)))["PR gates"]
-        self.assertIn("--policy", gates)
-        self.assertIn("--exceptions", gates)
+        self.assertEqual(gates[1:], [str(KIT / "aisec.py"), "run", "--stage", "pr", "--root", tmp])
 
 
 
