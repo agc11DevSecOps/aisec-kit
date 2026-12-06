@@ -102,8 +102,14 @@ def use_own_bin_dir() -> None:
         os.environ["PATH"] = own + os.pathsep + os.environ.get("PATH", "")
 
 
-def doctor(steps: list[dict], variables: dict[str, str]) -> list[tuple[str, str, str]]:
-    """Return (check, status, fix) rows; status is "ok", "missing" or "skip"."""
+def doctor(steps: list[dict], variables: dict[str, str], required: frozenset[str] = frozenset()
+           ) -> list[tuple[str, str, str]]:
+    """Return (check, status, fix) rows; status is "ok", "missing" or "skip".
+
+    `required` holds the evidence paths of the enforcing gates that apply to the declared
+    profiles: a step that feeds one of them and lacks a variable is missing, not skipped,
+    because the run would block on that gate.
+    """
     rows = []
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
     if version == LOCK_PYTHON:
@@ -120,7 +126,13 @@ def doctor(steps: list[dict], variables: dict[str, str]) -> list[tuple[str, str,
     seen = set()
     for step in steps:
         if step["_skip"]:
-            rows.append((f"{step['id']}: not applicable here ({step['_skip']})", "skip", ""))
+            needed = [v for v in step.get("requires_vars", []) if not variables.get(v)]
+            if needed and substitute(step.get("evidence", ""), variables) in required:
+                fix = (f"set {', '.join(needed)} in .aisec/vars.json (or --var): an enforcing gate "
+                       "of the declared profiles needs this step, and the run would block without it")
+                rows.append((f"{step['id']}: {step['_skip']}", "missing", fix))
+            else:
+                rows.append((f"{step['id']}: not applicable here ({step['_skip']})", "skip", ""))
             continue
         first = substitute(step["argv"][0], variables)
         tools = ([] if first == sys.executable or first.startswith("{") else [first]) + step.get("requires_tools", [])
@@ -409,9 +421,16 @@ def _profiles(option: str | None, local: Path, config: dict) -> set[str]:
     return set(config.get("profiles") or [])
 
 
-def _print_doctor(steps: list[dict], variables: dict[str, str], stage: str) -> int:
+def required_evidence(policy: dict, stage: str, profiles: set[str]) -> frozenset[str]:
+    """Evidence paths of the enforcing gates of this stage that apply to the declared profiles."""
+    return frozenset(g["evidence"] for g in policy["gates"] if g.get("mode") == "enforce"
+                     and g["stage"] == stage and (not g.get("profiles") or set(g["profiles"]) & profiles))
+
+
+def _print_doctor(steps: list[dict], variables: dict[str, str], stage: str,
+                  required: frozenset[str] = frozenset()) -> int:
     """`doctor`: one line per check with its fix; 1 when something the stage needs is missing."""
-    rows = doctor(steps, variables)
+    rows = doctor(steps, variables, required)
     for check, status, fix in rows:
         print(f"[{status:<7}] {check}" + (f"\n          fix: {fix}" if fix else ""))
     bad = [r for r in rows if r[1] == "missing"]
@@ -503,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.command == "doctor":
-        return _print_doctor(steps, variables, args.stage)
+        return _print_doctor(steps, variables, args.stage, required_evidence(policy, args.stage, profiles))
     if args.command == "plan":
         return _print_plan(steps, variables)
 

@@ -9,8 +9,8 @@ Nothing is ever downgraded silently: a control can only be switched off as an ac
 Before the first CI run, ask the kit what is missing for the profiles you declare:
 
 ```bash
-python aisec.py doctor --root . --stage pr --profiles mcp-agent
-python aisec.py doctor --root . --stage evaluation --profiles mcp-agent
+python ~/aisec-kit/aisec.py doctor --root . --stage pr --profiles mcp-agent
+python ~/aisec-kit/aisec.py doctor --root . --stage evaluation --profiles mcp-agent
 ```
 
 ## Every repository
@@ -62,13 +62,15 @@ Everything of `llm-app`, and:
 
 ## Switching a control off
 
-When a control does not fit, the repository's `.aisec/policy.json` can list it under
-`disabled_gates`, as an accepted risk:
+When a control does not fit, the repository's own policy can list it under `disabled_gates`, as
+an accepted risk. Start from a copy of the kit's policy (`cp ~/aisec-kit/policy/ai-security-gates.v2.json
+.aisec/policy.json`), remove the gate from its `gates` list (a gate cannot be both defined and
+disabled) and add, next to `gates`:
 
 ```json
-{"single_maintainer": false,
- "disabled_gates": [{"id": "G8-guardrail-regression", "reason": "no chat endpoint yet; tracked in #42",
-                     "owner": "alice", "approved_by": "bob", "expires": "2027-02-01"}]}
+"single_maintainer": false,
+"disabled_gates": [{"id": "G8-guardrail-regression", "reason": "no chat endpoint yet; tracked in #42",
+                    "owner": "alice", "approved_by": "bob", "expires": "2027-02-01"}]
 ```
 
 Every field is required, and the owner cannot approve their own (unless `single_maintainer` is
