@@ -42,6 +42,10 @@ def main(argv: list[str] | None = None) -> int:
         artifact["actual_sha256"] = sha256(target)
 
     if args.update:
+        missing = [a["path"] for a in data["artifacts"] if a["actual_sha256"] is None]
+        if missing:
+            print(f"cannot pin files that do not exist: {', '.join(missing)}", file=sys.stderr)
+            return 2
         for artifact in data["artifacts"]:
             artifact["sha256"] = artifact.pop("actual_sha256")
         args.manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

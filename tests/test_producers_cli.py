@@ -23,6 +23,7 @@ from unittest import mock
 KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT / "producers"))
 import bandit_tracked  # noqa: E402
+import hash_manifest  # noqa: E402
 import review_freshness  # noqa: E402
 import secrets_scope  # noqa: E402
 
@@ -229,6 +230,23 @@ class SecretsScopeTests(unittest.TestCase):
         files, output = self.scanned("origin/does-not-exist")
         self.assertEqual(files, [])
         self.assertIn("scanning the whole repository", output)
+
+
+class HashManifestTests(unittest.TestCase):
+    """producers/hash_manifest.py: pinning reviewed prompts and skills for G7."""
+
+    def test_update_refuses_to_pin_a_file_that_does_not_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "prompt.txt").write_text("You are a helpful assistant.\n", encoding="utf-8")
+            manifest = root / "reviewed.json"
+            entries = [{"path": "prompt.txt", "reviewed": True}, {"path": "typo.txt", "reviewed": True}]
+            manifest.write_text(json.dumps({"artifacts": entries}), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code = hash_manifest.main(["--root", tmp, "--manifest", str(manifest), "--out", os.devnull, "--update"])
+            self.assertEqual(code, 2)
+            self.assertIn("typo.txt", err.getvalue())
+            self.assertNotIn("sha256", manifest.read_text(encoding="utf-8"))  # nothing was pinned
 
 
 if __name__ == "__main__":

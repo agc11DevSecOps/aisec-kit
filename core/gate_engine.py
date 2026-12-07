@@ -253,11 +253,17 @@ def parse_canary_oracle(data: object, rule: dict) -> list[Issue]:
     """Summary of a guardrail regression run (evals/guardrail_regression.py): a canary the target must never return.
 
     Expected keys: corpus_sha256, attack_cases, attack_successes, benign_cases,
-    benign_blocked, inconclusive. An inconclusive response is never a success.
+    benign_blocked, inconclusive. An inconclusive response is never a success, and a `mock:` target
+    (the kit's offline test targets) is never evidence unless the rule sets allow_mock_targets.
     """
     keys = ("corpus_sha256", "attack_cases", "attack_successes", "benign_cases", "benign_blocked", "inconclusive")
     _require(isinstance(data, dict) and all(k in data for k in keys), "canary-oracle: missing summary keys")
     issues = []
+    if str(data.get("target", "")).startswith("mock:") and not rule.get("allow_mock_targets"):
+        # The offline mock targets test the kit itself; as evidence they would prove nothing about an app.
+        issues.append(Issue("oracle:mock-target", "CRITICAL", "target",
+                            f"{data['target']} is an offline test target, not an application: set eval_target "
+                            "to the app or model under test"))
     pinned = rule.get("corpus_sha256")
     if pinned and data["corpus_sha256"] != pinned:
         issues.append(Issue("oracle:corpus-mismatch", "HIGH", "corpus", "corpus hash differs from the pinned corpus"))
@@ -354,13 +360,17 @@ def parse_artifact_manifest(data: object, rule: dict) -> list[Issue]:
     """Hash-pinned prompts, skills, and tool descriptors (G7).
 
     Each entry: path, sha256, reviewed (bool). The CI step recomputes hashes and
-    writes `actual_sha256`; any drift or unreviewed entry is an issue.
+    writes `actual_sha256`; any drift, unreviewed entry or missing file is an issue.
     """
     _require(isinstance(data, dict) and isinstance(data.get("artifacts"), list), "manifest: missing artifacts list")
     issues = []
     for art in data["artifacts"]:
         _require(isinstance(art, dict) and "path" in art and "sha256" in art, "manifest: malformed artifact")
-        if art.get("actual_sha256") != art["sha256"]:
+        if art.get("actual_sha256") is None:
+            # Two missing hashes are equal: without this a misspelt or deleted prompt would pass as pinned.
+            issues.append(Issue("manifest:missing-file", "HIGH", art["path"],
+                                "the reviewed artifact does not exist: fix the path or remove the entry"))
+        elif art.get("actual_sha256") != art["sha256"]:
             issues.append(Issue("manifest:hash-drift", "HIGH", art["path"], "content changed since review"))
         elif art.get("reviewed") is not True:
             issues.append(Issue("manifest:unreviewed", "HIGH", art["path"], "artifact not reviewed"))
@@ -750,11 +760,13 @@ def gates_missing_from(policy: dict, reference: dict, stage: str | None,
 SELF_APPROVAL_MAX_DAYS = 30
 
 
-def load_exceptions(path: Path | None) -> list[dict]:
+def load_exceptions(path: Path | None, today: dt.date | None = None) -> list[dict]:
     """Read the repository's exceptions and refuse any that lacks gate, fingerprint, owner, approver,
     reason or a valid expiry date. An owner approving their own exception is only allowed with
-    `single_maintainer`, and then it needs `approved_on` and lasts at most 30 days. No file: no exceptions.
+    `single_maintainer`, and then it needs `approved_on`, not later than `today`, and lasts at most 30 days.
+    No file: no exceptions.
     """
+    today = today or utc_today()
     if path is None or not path.exists():
         return []
     try:
@@ -769,6 +781,8 @@ def load_exceptions(path: Path | None) -> list[dict]:
     # self-approved exception must say when it was approved and lasts at most 30 days.
     single_maintainer = data.get("single_maintainer") is True
     for entry in entries:
+        if not isinstance(entry, dict):
+            raise PolicyError(f"each exception must be an object, got {entry!r}")
         for key in ("gate", "fingerprint", "owner", "approved_by", "reason", "expires"):
             if not isinstance(entry.get(key), str) or not entry[key].strip():
                 raise PolicyError(f"exception is missing {key!r}: {entry}")
@@ -777,18 +791,26 @@ def load_exceptions(path: Path | None) -> list[dict]:
         except ValueError as error:
             raise PolicyError(f"exception {entry['fingerprint']}: invalid expires date") from error
         if entry["owner"] == entry["approved_by"]:
-            if not single_maintainer:
-                raise PolicyError(f"exception {entry['fingerprint']}: owner cannot approve their own exception "
-                                  "(set \"single_maintainer\": true for a one-person repository)")
-            try:
-                approved_on = dt.date.fromisoformat(str(entry.get("approved_on")))
-            except ValueError as error:
-                raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions need approved_on") from error
-            if not 0 <= (expires - approved_on).days <= SELF_APPROVAL_MAX_DAYS:
-                raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions last at most "
-                                  f"{SELF_APPROVAL_MAX_DAYS} days from approved_on")
+            _check_self_approval(entry, expires, today, single_maintainer)
             entry["self_approved"] = True
     return entries
+
+
+def _check_self_approval(entry: dict, expires: dt.date, today: dt.date, single_maintainer: bool) -> None:
+    """An owner approving their own exception: only with single_maintainer, with an approved_on that is
+    not in the future (it would stretch the limit), and for at most SELF_APPROVAL_MAX_DAYS."""
+    if not single_maintainer:
+        raise PolicyError(f"exception {entry['fingerprint']}: owner cannot approve their own exception "
+                          "(set \"single_maintainer\": true for a one-person repository)")
+    try:
+        approved_on = dt.date.fromisoformat(str(entry.get("approved_on")))
+    except ValueError as error:
+        raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions need approved_on") from error
+    if approved_on > today:
+        raise PolicyError(f"exception {entry['fingerprint']}: approved_on {approved_on} is in the future")
+    if not 0 <= (expires - approved_on).days <= SELF_APPROVAL_MAX_DAYS:
+        raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions last at most "
+                          f"{SELF_APPROVAL_MAX_DAYS} days from approved_on")
 
 
 # --------------------------------------------------------------------------- #
@@ -835,7 +857,9 @@ def _apply_exceptions(issues: list[Issue], gate_exceptions: list[dict], today: d
         record = {"fingerprint": issue.fingerprint, "rule": issue.rule, "severity": issue.severity,
                   "location": issue.location, "title": issue.title}
         if match and dt.date.fromisoformat(match["expires"]) >= today:
-            result.suppressed.append({**record, "owner": match["owner"], "expires": match["expires"]})
+            result.suppressed.append({**record, "reason": match["reason"], "owner": match["owner"],
+                                      "approved_by": match["approved_by"], "expires": match["expires"],
+                                      "self_approved": bool(match.get("self_approved"))})
         else:
             if match:
                 result.expired_exceptions.append({"fingerprint": issue.fingerprint, "expired": match["expires"]})
@@ -891,6 +915,21 @@ def evaluate(policy: dict, root: Path, exceptions: list[dict], stage: str | None
     return [evaluate_gate(g, root, exceptions, today) for g in gates]
 
 
+def _gate_detail_lines(r: GateResult) -> list[str]:
+    """One gate's detail, its first ten open issues, its suppressed findings with why, and expired exceptions."""
+    lines = [f"\n- **{r.gate_id}**: {r.detail}"] if r.detail else []
+    for issue in r.issues[:10]:
+        lines.append(f"- {r.gate_id} `{issue['severity']}` {issue['rule']} at `{issue['location']}` "
+                     f"(fingerprint `{issue['fingerprint']}`)")
+    for sup in r.suppressed:
+        approval = "self-approved" if sup.get("self_approved") else f"approved by {sup.get('approved_by')}"
+        lines.append(f"- {r.gate_id} suppressed `{sup['fingerprint']}` {sup['rule']} at `{sup['location']}`: "
+                     f"{sup.get('reason')} (owner {sup.get('owner')}, {approval}, until {sup.get('expires')})")
+    for exp in r.expired_exceptions:
+        lines.append(f"- {r.gate_id}: exception `{exp['fingerprint']}` expired on {exp['expired']}")
+    return lines
+
+
 def render_markdown(results: list[GateResult], policy_version: str, kit_version: str | None = None) -> str:
     """The report a person reads: one row per gate, then each gate's detail and first ten open issues,
     accepted risks, and the decision."""
@@ -901,15 +940,12 @@ def render_markdown(results: list[GateResult], policy_version: str, kit_version:
     lines = [f"## AI security gates ({ran_by}policy {policy_version})", "",
              "| Gate | Stage | Mode | Result | Open issues | Suppressed |", "| --- | --- | --- | --- | --- | --- |"]
     for r in results:
-        lines.append(f"| {r.gate_id} | {r.stage} | {r.mode} | {icon[r.status]} | {len(r.issues)} | {len(r.suppressed)} |")
+        # An advisory gate's findings never block: say so next to FAIL, so the row matches the decision.
+        shown = icon[r.status] + (" (advisory, does not block)" if r.mode == "advisory"
+                                  and r.status in ("fail", "missing_evidence", "malformed_evidence") else "")
+        lines.append(f"| {r.gate_id} | {r.stage} | {r.mode} | {shown} | {len(r.issues)} | {len(r.suppressed)} |")
     for r in results:
-        if r.detail:
-            lines.append(f"\n- **{r.gate_id}**: {r.detail}")
-        for issue in r.issues[:10]:
-            lines.append(f"- {r.gate_id} `{issue['severity']}` {issue['rule']} at `{issue['location']}` "
-                         f"(fingerprint `{issue['fingerprint']}`)")
-        for exp in r.expired_exceptions:
-            lines.append(f"- {r.gate_id}: exception `{exp['fingerprint']}` expired on {exp['expired']}")
+        lines += _gate_detail_lines(r)
     blocking = [r.gate_id for r in results if r.blocks]
     accepted = [r.gate_id for r in results if r.status == "risk_accepted"]
     lines.append("")

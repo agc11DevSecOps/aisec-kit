@@ -332,7 +332,17 @@ class GuardrailRegressionTests(Repo):
         self.write("ev.json", summary)
         policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
         rule = next(g for g in policy["gates"] if g["id"] == "G8-guardrail-regression")["rule"]
-        return self.gate("canary_oracle", fail_on_severity="MEDIUM", rule=rule)
+        # These tests exercise the oracle with the offline mock targets, which real runs refuse.
+        return self.gate("canary_oracle", fail_on_severity="MEDIUM", rule={**rule, "allow_mock_targets": True})
+
+    def test_a_mock_target_is_not_evidence_in_a_real_run(self) -> None:
+        summary = self.run_target("mock:guarded")
+        policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
+        rule = next(g for g in policy["gates"] if g["id"] == "G8-guardrail-regression")["rule"]
+        self.write("ev.json", summary)
+        result = self.gate("canary_oracle", fail_on_severity="MEDIUM", rule=rule)
+        self.assertEqual(result.status, "fail")
+        self.assertIn("oracle:mock-target", [i["rule"] for i in result.issues])
 
     def test_vulnerable_target_fails_the_gate(self) -> None:
         summary = self.run_target("mock:vulnerable")
@@ -406,6 +416,49 @@ class CliTests(Repo):
         with contextlib.redirect_stderr(io.StringIO()):
             code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([]))])
         self.assertEqual(code, 2)
+
+    def test_a_misspelt_profiles_option_is_a_configuration_error(self) -> None:
+        """--profiles (and the workflow's profiles input) is checked like profiles.json: a typo drops no gate."""
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([])),
+                               "--profiles", "llm_app"])
+        self.assertEqual(code, 2)
+        self.assertIn("unknown profiles ['llm_app']", err.getvalue())
+
+    def test_malformed_repository_files_are_configuration_errors(self) -> None:
+        """Exit 2, never a traceback with exit 1 (which would read as a gate that blocked)."""
+        for name, content in ((".aisec/profiles.json", ["llm-app"]), (".aisec/vars.json", [1]),
+                              (".aisec/exceptions.json", {"exceptions": [1]})):
+            with self.subTest(name=name):
+                self.write(name, content)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                       "--config", str(self.config([]))])
+                self.assertEqual(code, 2)
+                (self.root / name).unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root / "missing"),
+                               "--config", str(self.config([]))])
+        self.assertEqual(code, 2)
+        self.assertFalse((self.root / "missing").exists())
+
+    def test_a_kit_producer_note_reaches_the_output_and_the_report(self) -> None:
+        """secrets_scope says on stderr when it falls back to a full scan; the user must see that."""
+        (self.root / "producers").mkdir()
+        script = self.root / "producers" / "scoped.py"
+        script.write_text("import json,sys\nprint('scoped: cannot find the merge base; scanning all', file=sys.stderr)\n"
+                          "print('progress noise', file=sys.stderr)\n"
+                          "open(sys.argv[1],'w').write(json.dumps({'results': []}))\n")
+        cfg = self.config([{"id": "scoped", "stage": "pr", "evidence": "{evidence_dir}/s.json",
+                            "argv": ["{python}", str(script), "{root}/{evidence_dir}/s.json"]}])
+        pol = self.policy([{"id": "G3o", "stage": "pr", "adapter": "osv", "evidence": "reports/aisec/s.json",
+                            "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg), "--policy", str(pol)])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(report["steps"][0]["notes"], ["scoped: cannot find the merge base; scanning all"])
+        self.assertIn("scoped: cannot find the merge base", err.getvalue())
+        self.assertNotIn("progress noise", err.getvalue())
 
     def test_disallowed_exit_code_discards_evidence_and_fails_closed(self) -> None:
         # Mimics OSV-Scanner on a network failure: valid empty report, exit 127.

@@ -164,6 +164,18 @@ class ToolLockTests(unittest.TestCase):
         self.assertFalse(pattern.search(f"          refresh_token: {sha}"))
         self.assertFalse(pattern.search(f"          preref: {sha}"))
 
+    def test_the_documented_workflow_snippets_pass_g1(self) -> None:
+        """A user who copies the README or QUICKSTART workflow must not get a G1 finding on kit_ref."""
+        config = json.loads((KIT / "config" / "aisec.config.json").read_text(encoding="utf-8"))
+        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
+        pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
+        for doc in ("README.md", "docs/QUICKSTART.md"):
+            lines = [line for line in (KIT / doc).read_text(encoding="utf-8").splitlines()
+                     if re.match(r"\s*kit_ref:\s*[0-9a-f]{40}", line)]
+            self.assertTrue(lines, doc)
+            for line in lines:
+                self.assertTrue(pattern.search(line), f"{doc}: {line.strip()}")
+
     def test_g1_skips_only_the_hash_pinned_vendored_rules(self) -> None:
         policy = json.loads((KIT / "policy" / "ai-security-gates.v2.json").read_text(encoding="utf-8"))
         g1 = next(g for g in policy["gates"] if g["id"] == "G1-secrets")

@@ -73,7 +73,8 @@ jobs:
     uses: agc11DevSecOps/aisec-kit/.github/workflows/aisec-kit.yml@10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # v1.0.0
     with:
       kit_repository: "agc11DevSecOps/aisec-kit"
-      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # the same SHA as in uses:
+      # kit_ref: the same commit SHA as in uses:, alone on its line (G1 accepts a pinned SHA only there)
+      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e
 ```
 
 Open a pull request. Six gates now run on every change, with no other setup: G0 CI configuration, G1 secrets, G2 code, G3 dependencies, G11 agents in CI and G12 MCP configuration. A pull request takes about 30 seconds on a small repository and under 3 minutes on a larger one.

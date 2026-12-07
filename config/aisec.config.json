@@ -469,6 +469,9 @@
       "id": "agent-security",
       "stage": "evaluation",
       "tool": "agentdojo",
+      "requires_imports": [
+        "agentdojo"
+      ],
       "profiles": [
         "mcp-agent",
         "coding-agent"

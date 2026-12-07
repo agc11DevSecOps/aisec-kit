@@ -2,6 +2,18 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Fail-open paths closed (found by an independent end-to-end audit):
+  - G8 refuses the kit's offline `mock:` targets as evidence (`oracle:mock-target`, CRITICAL).
+  - The classifier fingerprint and `guards/measure_guards.py` stop when the model cannot be reached, instead of recording every text as flagged (score 1.0).
+  - `--profiles` (and the workflow's `profiles` input) is checked like `profiles.json`: a misspelt profile is a configuration error, not every gate of that profile silently gone.
+  - G7 fails on a reviewed artifact that does not exist, and `hash_manifest.py --update` refuses to pin one.
+  - A self-approved exception with `approved_on` in the future is refused (it stretched the 30-day limit).
+- Malformed `.aisec/profiles.json`, `vars.json` or exceptions, and a `--root` that does not exist, are configuration errors (exit 2), not tracebacks with exit 1.
+- `bootstrap.py --profiles own-models` installs the model tools in their own environment (`<venv>-models`), as CI does: their lock pins a `rich` the tools lock does not, and one shared environment broke the doctor and the hook. The kit finds that environment by name.
+- `aisec.py doctor` names, before a run blocks on them: the `.aisec/` files a declared profile's gates read (G7, G10), and AgentDojo for G9 in `agent_python`. Its fixes give absolute paths, so they work from any folder.
+- Reports: suppressed findings carry their reason, owner, approver and expiry, and the summary lists them; advisory results that do not block say so; the kit producers' own notes (such as `secrets_scope` falling back to a full scan) appear in the run's output and report; the step's tool name is no longer an unsubstituted placeholder.
+- The README and QUICKSTART workflow snippets no longer trip G1: the comment that sat after `kit_ref:` moved to its own line (G1 accepts a pinned SHA only alone on its line, so nothing can hide after it).
+- `aisec.py --help` documents every command and option, including `evaluate` and what an explicit `--policy` skips; `plan` shows full commands. Internal phase names left in shipped files are gone.
 - GitLab CI and Jenkins are no longer presented as supported: neither has been proven on a real runner. Both are planned for 1.1.
 - Security: a repository's policy could set an enforcing kit gate to `advisory` and stop it blocking, with no reason or approver on record. Such a gate now blocks as NOT IN POLICY; relaxing a kit gate goes through `disabled_gates`, as an accepted risk with an owner, an approver and an expiry.
 - Security: filelock 4.3.0 in the tool and agent-evaluation locks (#1). It closes 30 advisories about locks shared between processes or users on one machine; CI runners are single-use, so the kit's own exposure was low.

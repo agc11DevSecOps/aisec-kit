@@ -11,7 +11,7 @@ Steps, each one checked before the next:
   1. Find a Python that matches the lock files (3.12). Ubuntu 22.04 ships 3.10 as
      `python3`, so the version is checked, never assumed.
   2. Create the virtual environment and install requirements-tools-lock.txt with
-     --require-hashes (and requirements-model-tools-lock.txt for own-models).
+     --require-hashes (and, for own-models, requirements-model-tools-lock.txt in <venv>-models).
   3. Install the pinned binaries (osv-scanner, opengrep) into the environment's bin
      directory, each verified against its SHA-256 in config/binary-tools.json.
   4. With --repo, write .git/hooks/pre-commit as a two-line wrapper that runs the hook
@@ -110,12 +110,16 @@ def main(argv: list[str] | None = None) -> int:
     if python_version(venv_python) != LOCK_PYTHON:
         raise SystemExit(f"bootstrap: {venv} was built with Python {python_version(venv_python)}; "
                          f"remove it or choose another --venv")
-    locks = ["requirements-tools-lock.txt"]
     profiles = {p.strip() for p in args.profiles.split(",") if p.strip()}
+    run([venv_python, "-m", "pip", "install", "-q", "--require-hashes", "-r", str(KIT / "requirements-tools-lock.txt")])
     if "own-models" in profiles:
-        locks.append("requirements-model-tools-lock.txt")
-    for lock in locks:
-        run([venv_python, "-m", "pip", "install", "-q", "--require-hashes", "-r", str(KIT / lock)])
+        # A separate environment, as in CI: the model-tools lock pins versions (rich) that differ from
+        # the tools lock, and one shared environment would match neither. aisec.py finds it by name.
+        models = venv.with_name(venv.name + "-models")
+        if not (models / "bin" / "python").exists():
+            run([python, "-m", "venv", str(models)])
+        run([str(models / "bin" / "python"), "-m", "pip", "install", "-q", "--require-hashes", "-r",
+             str(KIT / "requirements-model-tools-lock.txt")])
     for tool in ("osv-scanner", "opengrep"):
         run([venv_python, str(KIT / "tools" / "install_binary.py"), tool, "--dest", str(venv / "bin")])
     if args.repo:
