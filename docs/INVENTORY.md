@@ -13,7 +13,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `LICENSE` | Apache License 2.0, unmodified | Everyone | `test_packaging.py` (pinned hash) |
 | `NOTICE` | Copyright holder (Alberto Galán, Neocupsec) and third-party notices | Redistributors | `test_packaging.py` |
 | `SECURITY.md` | How to report a vulnerability (GitHub only) | Reporters | `test_packaging.py` |
-| `VERSION` | The kit's version (1.0.0), its one source: in every report (`kit_version`) and `aisec.py --version`; aisec-guard carries the same | Every report, release notes | `test_packaging.py` |
+| `VERSION` | The kit's version (1.0.1), its one source: in every report (`kit_version`) and `aisec.py --version`; aisec-guard carries the same | Every report, release notes | `test_packaging.py` |
 | `CONTRIBUTING.md` | Rules for a change: DCO, tests, SPDX header, pins, keeping ARCHITECTURE and this file true | Contributors | `test_packaging.py` |
 | `CHANGELOG.md` | Changes by version | Users upgrading | Review |
 | `.gitignore` | Keeps reports, caches and environments out of git | git | Review |

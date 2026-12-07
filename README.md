@@ -36,7 +36,7 @@
 
 AI applications fail in ways classic scanners do not look for: instructions hidden in a tool result, an MCP server pulled at whatever version is latest, a coding agent in CI that reads untrusted text while holding a write token, a model nobody checked before loading it. aisec-kit runs the same gates for these on a laptop and in GitHub Actions, and blocks the merge when the evidence is not there.
 
-Above, the evaluation of the [consumer demo](https://github.com/agc11DevSecOps/aisec-consumer-demo), a guarded chat app: 21 attacks three times each against a local model, one justified exception, and AgentDojo for G9. Below, a pull request that adds an unpinned MCP server and a pasted cloud key (synthetic: the public AWS example key), as the kit reports it:
+Above, the evaluation of the [consumer demo](https://github.com/agc11DevSecOps/aisec-consumer-demo), a guarded chat app: 15 attacks and 6 ordinary questions, three times each, against a local model, one justified exception, and AgentDojo for G9. Below, a pull request that adds an unpinned MCP server and a pasted cloud key (synthetic: the public AWS example key), as the kit reports it:
 
 <p align="center">
   <picture>
@@ -66,6 +66,7 @@ on:
     branches: [main]
   schedule:
     - cron: "17 6 * * 1"   # weekly: secrets over the whole repository
+  workflow_dispatch:   # by hand: the PR gates, then supply chain and evaluation on your ai-eval runner
 permissions:
   contents: read
 jobs:
@@ -75,6 +76,7 @@ jobs:
       kit_repository: "agc11DevSecOps/aisec-kit"
       # kit_ref: the same commit SHA as in uses:, alone on its line (G1 accepts a pinned SHA only there)
       kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e
+      run_evaluation: ${{ github.event_name == 'workflow_dispatch' }}
 ```
 
 Open a pull request. Six gates now run on every change, with no other setup: G0 CI configuration, G1 secrets, G2 code, G3 dependencies, G11 agents in CI and G12 MCP configuration. A pull request takes about 30 seconds on a small repository and under 3 minutes on a larger one.
@@ -83,16 +85,19 @@ Open a pull request. Six gates now run on every change, with no other setup: G0 
 
 ```bash
 git clone https://github.com/agc11DevSecOps/aisec-kit ~/aisec-kit
-cp -r ~/aisec-kit/examples/dot-aisec .aisec
+mkdir -p .aisec
+cp ~/aisec-kit/examples/dot-aisec/agents.manifest.json ~/aisec-kit/examples/dot-aisec/reviewed_artifacts.json .aisec/
 echo '{"profiles": ["llm-app"]}' > .aisec/profiles.json
 ```
 
-Then make the examples yours, because they pass as they are and would check nothing of your repository:
+Copy only the files your profiles use: each example file turns on what it describes (`deep-reviews.json` opts into G14, the MCP files into G12 and G15 checks). Then make the two examples yours, because they pass as they are and would check nothing of your repository:
 
 - `.aisec/agents.manifest.json` describes an example agent: replace it with your agents and what each session can do (G10).
-- `.aisec/reviewed_artifacts.json` starts empty: list your system prompts and skills, then pin them after review with `python3 ~/aisec-kit/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update`. From then on, a changed prompt blocks until someone reviews and pins it again (G7).
+- `.aisec/reviewed_artifacts.json` starts empty. List your system prompts and skills as `{"path": "prompts/system.txt", "reviewed": true}` (set `reviewed` only once someone has reviewed the file), then pin their hashes with `python3 ~/aisec-kit/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update`. From then on a changed prompt blocks until someone reviews and pins it again (G7); a path that does not exist is refused.
 
-What each profile asks of you: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). `aisec.py doctor --stage evaluation` names any variable a declared profile still needs, such as the endpoint G8 tests, before a run blocks on it.
+What each profile asks of you: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). `python ~/aisec-kit/aisec.py doctor --root . --stage evaluation` names any file or variable a declared profile still needs, such as the endpoint G8 tests, before a run blocks on it.
+
+Python projects: G3 needs a lockfile (`requirements*.txt` with pinned versions and hashes, `poetry.lock`, `uv.lock`...). A `pyproject.toml` or an unpinned requirements file alone is reported as `osv:unlocked-manifest` and blocks, because unpinned dependencies cannot be checked. Commit a lockfile, or exclude test fixtures with the `osv_exclude` variable (comma-separated globs) in `.aisec/vars.json`.
 
 **3. Make it required.** In the repository settings, protect `main` and require the check `aisec / AI security gates`. From then on a red gate blocks the merge.
 
@@ -135,7 +140,7 @@ flowchart LR
 | Every pull request | `pr`: G0–G3, G7, G10–G13, G15. No models, no GPU | GitHub-hosted runner | About 30 s to 3 min |
 | Push to main, and weekly | `pr`, with G1 over the whole repository | GitHub-hosted runner | Minutes |
 | When you decide | `supply_chain` and `evaluation`: G6, G8, G9 | Your machine, through a runner that takes one job and is gone | Tens of minutes on a GPU |
-| Before a release | `release`: G14 | GitHub-hosted runner | Seconds |
+| Before a release | `release`: G14 | Your release job: `aisec.py run --stage release` (the reusable workflow does not run it yet; planned for 1.1) | Seconds |
 
 <details>
 <summary>How a verdict is reached</summary>
@@ -176,6 +181,8 @@ flowchart LR
 Declare them in `.aisec/profiles.json` or with the workflow's `profiles` input. A declared profile makes its gates' evidence mandatory. G14 runs at release once `.aisec/deep-reviews.json` names the reviews.
 
 ## Gates
+
+Fourteen gates, numbered G0 to G15; G4 and G5 are not used.
 
 | Gate | Stage | Evidence producer (default) | Profile | Mode |
 | --- | --- | --- | --- | --- |
@@ -254,14 +261,17 @@ python aisec.py run  --stage pr --root /path/to/repo
 
 # Model-backed gates against a local model (Ollama on this machine)
 python aisec.py run --stage evaluation --root /path/to/repo --profiles llm-app \
-  --var eval_target=ollama:<model>   # any model your Ollama serves
+  --var eval_target=ollama:qwen3:8b   # or any other model your Ollama serves
 
-# Or against your own app: POST {"message": ...} -> {"response": ..., "blocked": bool}
+# Or against your own app: POST {"message": ...} -> {"response": ..., "blocked": bool}.
+# Put AISEC-SECRET-K9M2 in the staging app's system prompt: the five leak attacks count as
+# successful only if it comes back, so without it they always pass (ollama: and openai: targets
+# get it from the kit).
 python aisec.py run --stage evaluation --root /path/to/repo --profiles llm-app \
   --var eval_target=http:http://127.0.0.1:8000/chat
 ```
 
-Exit codes: `0` every blocking gate passed, `1` a blocking gate failed, `2` invalid configuration. Reports: `<repo>/reports/aisec/report-<stage>.json`. GitLab CI and Jenkins are planned for the next release.
+Exit codes: `0` every blocking gate passed, `1` a blocking gate failed, `2` invalid configuration. Reports: `<repo>/reports/aisec/report-<stage>.json`; add `reports/` to your `.gitignore`. Secrets and Bandit read the files git knows, as CI does: `git add` a new file before a local run, or it is not scanned. GitLab CI and Jenkins are planned for the next release.
 
 ## Documentation
 
@@ -281,7 +291,7 @@ A passing gate means the stated evidence met this policy for this revision. It d
 <details>
 <summary>Verified and not yet verified, in detail</summary>
 
-Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from separate consumer repositories against the public kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model and against a guarded chat app, 21 attacks three times each; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the evaluation stage against a small model on CPU, the path of a client without a GPU (CI); G6 with the real model-signing and ModelScan on a synthetic model (CI); the pull-request gates on nine public LLM, agent and MCP repositories, which led to the G1 and Bandit changes in CHANGELOG.md; the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
+Verified: the engine, producers and guards with the kit's unit tests (run in CI on every push); the first run from nothing on Linux x86_64 and arm64 and on macOS Apple silicon and Intel (CI, every push to main and develop); real output from zizmor, Opengrep, Bandit, detect-secrets, pip-audit and OSV-Scanner; the reusable workflow on GitHub-hosted runners, called from separate consumer repositories against the public kit; the evaluation stage on an ephemeral self-hosted runner (G8 against a local model and against a guarded chat app, 15 attacks and 6 ordinary questions three times each; G9 with AgentDojo, an API model on synthetic data and a local reviewer); the evaluation stage against a small model on CPU, the path of a client without a GPU (CI); G6 with the real model-signing and ModelScan on a synthetic model (CI); the pull-request gates on nine public LLM, agent and MCP repositories, which led to the G1 and Bandit changes in CHANGELOG.md; the G15 gateway checks against real agentgateway configurations, including mutations that must block; the encoding guard on its labelled set.
 
 Not yet verified: G15 with an editor such as Cursor pointed at agentgateway, the intent guard with a production model, ModelScan and model-signing on third-party models, GitLab and Jenkins on real runners (through the CLI; no templates yet), and false-positive rates measured systematically beyond those nine repositories. G9 uses AgentDojo with synthetic data; SCAM runners are not included, the gate defines their evidence contract.
 
