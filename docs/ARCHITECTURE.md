@@ -23,7 +23,7 @@ The kit has three layers. Only the first is required.
 | `pr` | Hosted runner, every pull request; the pre-commit hook | G0 CI configuration · G1 secrets · G2 SAST (Opengrep, Bandit) · G3 dependencies · G7 reviewed prompts and skills · G10 Rule of Two · G11 agents in CI · G12 MCP configuration · G15 MCP gateway · G13 LLM reliability (advisory) |
 | `supply_chain` | Ephemeral runner | G6 model scan and admission (scan, signature, provenance) |
 | `evaluation` | Ephemeral runner, never on pull requests; the reusable workflow runs `supply_chain` first | G8 guardrail regression and classifier fingerprint · G9 agent security (AgentDojo, agent local by default) |
-| `release` | Hosted runner | G14 deep reviews up to date |
+| `release` | The client's release job (`aisec.py run --stage release`); the reusable workflow does not run it yet (1.1) | G14 deep reviews up to date |
 
 The CI is the authority: it runs on GitHub-hosted Linux whatever the developers use, and a
 required check stops a merge whatever happened on a laptop. The hook only moves the same

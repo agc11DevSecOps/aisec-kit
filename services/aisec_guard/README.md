@@ -26,6 +26,8 @@ change both, then regenerate the stubs:
 
 ## Run
 
+Needs [uv](https://docs.astral.sh/uv/) and Python 3.12. From this folder (`services/aisec_guard`):
+
     uv venv --python 3.12 ~/.venvs/aisec-guard
     uv pip install --python ~/.venvs/aisec-guard/bin/python --require-hashes -r requirements-guard-lock.txt
     ~/.venvs/aisec-guard/bin/python -m aisec_guard --config guard.example.json --guards-dir ../../guards
@@ -38,8 +40,18 @@ Bind it to loopback or to the gateway's private network: the gRPC port is plaint
 `demo/`: a synthetic MCP server with a poisoned bill, an agentgateway config that sends
 `tools/call` responses to aisec-guard (tool name passed as CEL metadata), and a client.
 
+agentgateway is pinned by SHA-256 in the kit: `python3 ../../tools/install_binary.py agentgateway --dest ~/.venvs/aisec-guard/bin`. Then three terminals, from this folder:
+
+    # 1. aisec-guard with a fake model (no GPU needed; the real one: the Run section above)
+    ~/.venvs/aisec-guard/bin/python demo/fake_guard.py
+    # 2. agentgateway, which starts the poisoned MCP server itself
     SESSION_KEY="$(openssl rand -hex 32)" PATH="$HOME/.venvs/aisec-guard/bin:$PATH" \
       agentgateway -f demo/agentgateway.yaml
+    # 3. the client: it prints the clean bill, then the poisoned one with the instruction removed
+    ~/.venvs/aisec-guard/bin/python demo/client.py
+
+The client can end with an `anyio.ClosedResourceError` traceback when it closes the session; the
+output above it is the result.
 
 Always set `SESSION_KEY`: without it agentgateway generates a session key and writes it into
 the config file itself (`config.session.key`), which would then be committed. The kit's G1 gate

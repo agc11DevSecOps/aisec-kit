@@ -42,11 +42,18 @@ for example `zizmor` without `.github/workflows`). `missing` lines print their f
 
 ## 3. Declare the repository
 
+The examples in `~/aisec-kit/examples/dot-aisec/` each turn on what they describe, so copy only
+those your profiles use (README, Quick start step 2). For `llm-app`:
+
 ```bash
-cp -r ~/aisec-kit/examples/dot-aisec /path/to/your/repo/.aisec
+mkdir -p /path/to/your/repo/.aisec
+cp ~/aisec-kit/examples/dot-aisec/agents.manifest.json ~/aisec-kit/examples/dot-aisec/reviewed_artifacts.json /path/to/your/repo/.aisec/
 ```
 
-What each profile asks of you, and what the kit supplies, is in docs/REQUIREMENTS.md. Then, in `.aisec/`:
+`deep-reviews.json` opts the repository into G14 at release; `mcp-gateway.json` and
+`mcp.allowlist.json` are for `mcp-agent` and name files (`deploy/agentgateway.yaml`,
+`deploy/guard.json`) you must have. What each profile asks of you, and what the kit supplies, is in
+docs/REQUIREMENTS.md. Then, in `.aisec/`:
 
 - Create `profiles.json` with the profiles that apply, for example `{"profiles": ["llm-app"]}`
   (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`). Profile gates only run when declared,
@@ -54,14 +61,16 @@ What each profile asks of you, and what the kit supplies, is in docs/REQUIREMENT
 - Edit `agents.manifest.json`: it describes an example agent, and G10 judges whatever is there.
   Replace it with your agents.
 - Edit `reviewed_artifacts.json`: it starts empty, so G7 pins nothing until you list your system
-  prompts and skills and pin them after review:
+  prompts and skills, one entry each: `{"path": "prompts/system.txt", "reviewed": true}` (set
+  `reviewed` once someone has reviewed the file). Then pin their hashes, from the repository:
   `python3 ~/aisec-kit/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update`.
+  A path that does not exist is refused.
 - Create `vars.json` with `{"requirements": "requirements.txt"}` so pip-audit (G3, advisory) reads
   your requirements; OSV-Scanner (G3) finds the lockfiles on its own.
 - `mcp-gateway.json`, `mcp.allowlist.json`: only with the `mcp-agent` profile.
 
-`aisec.py doctor --stage evaluation` names any variable a declared profile still needs
-(`eval_target` for G8, `agent_model` for G9) before a run blocks on it.
+`aisec.py doctor --stage evaluation` names any file or variable a declared profile still needs
+(`eval_target` for G8, `agent_model` and AgentDojo for G9) before a run blocks on it.
 
 Keep the kit's policy unless you need exclusions. A `.aisec/policy.json` of your own
 must still contain every enforcing gate of the kit, or list it in `disabled_gates` as an
@@ -150,7 +159,8 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "17 3 * * 1"   # weekly: G1 scans the whole repository even when nothing is pushed
+    - cron: "17 6 * * 1"   # weekly: G1 scans the whole repository even when nothing is pushed
+  workflow_dispatch:   # by hand: the PR gates, then supply chain and evaluation on your ai-eval runner
 permissions:
   contents: read
 jobs:
@@ -160,6 +170,7 @@ jobs:
       kit_repository: "agc11DevSecOps/aisec-kit"
       # kit_ref: the same commit SHA as in uses:, alone on its line (G1 accepts a pinned SHA only there)
       kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e
+      run_evaluation: ${{ github.event_name == 'workflow_dispatch' }}
       requirements: "requirements.txt"
 ```
 
@@ -216,7 +227,7 @@ Each evaluation, from the calling repository, with `gh` logged in:
 
 ```bash
 ~/aisec-kit/tools/eval_runner.sh         # terminal 1: registers for one job and waits
-gh workflow run <your workflow>.yml      # terminal 2: run_evaluation must be true for this run
+gh workflow run aisec.yml                 # terminal 2: by hand, so run_evaluation is true (section 5)
 ```
 
 The script fetches the registration token with `gh` and hands it to the runner through its
@@ -231,10 +242,11 @@ registration and deletes the work folder. Start your app and Ollama before termi
 | `ModuleNotFoundError: No module named 'yaml'` in the tests | Another project's virtual environment is active | `deactivate`; the hook does not need any activated environment |
 | `G0-pipeline: evidence file not found` | `zizmor` was not installed where the gates ran | `aisec.py doctor` names the missing tool and its fix |
 | `tool environment matches requirements-tools-lock.txt: N differ` | The environment predates the lock (a kit upgrade, or a package installed by hand) | `pip install --require-hashes -r requirements-tools-lock.txt` in it, or rerun `bootstrap.py` |
-| `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | `rm -rf ~/.venvs/aisec-tools && python3.12 tools/bootstrap.py --repo .` |
+| `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | From your repository: `rm -rf ~/.venvs/aisec-tools && python3.12 ~/aisec-kit/tools/bootstrap.py --repo .` |
 | `bootstrap: … exists and is not the aisec hook` | The repository already has a pre-commit hook | Chain it yourself, or `--force` to replace it |
 | `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |
 | `[timeout] deps-pip-audit` or `deps-osv`, "answered too slowly" | PyPI or api.osv.dev did not answer within 180 s, twice | Rerun the job; the pip-audit gate is advisory, the OSV gate blocks until it gets an answer |
+| `[tool_error] deps-osv` with `Forbidden` or a connection error; G3 `MISSING` | The machine cannot reach api.osv.dev (a proxy, a firewall, no network). The pre-commit hook needs it too once the repository has a lockfile | Allow https://api.osv.dev, or commit with `--no-verify` while offline: CI runs the same gate and blocks there |
 | `kit_ref must be a 40-character commit SHA` | A branch or tag was given | Use the commit SHA |
 | The evaluation job stays queued: "Waiting for a runner to pick up this job" | No runner labelled `ai-eval` is online for that repository. The runner is ephemeral, so it is never online on its own, and one registered for another repository does not count | Start `tools/eval_runner.sh` in the calling repository (section 5, the evaluation runner) and the job continues; or cancel it with `gh run cancel <run-id>`. Start the runner before `gh workflow run`. Waiting costs nothing, and GitHub fails a job that waits more than 24 hours |
 | `eval_runner: no runner in /home/ghrunner/actions-runner` | The runner was never installed for that user | The one-time step in section 5 |

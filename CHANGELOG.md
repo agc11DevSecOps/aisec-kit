@@ -2,6 +2,7 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Documentation, from the same audit: the quick start copies only the example files a profile uses (each turns on what it describes) and shows the G7 entry format; G3 needs a lockfile for Python projects, and how to exclude fixtures; the evaluation counts 15 attacks and 6 ordinary questions, not 21 attacks; an app endpoint needs the G8 canary in its staging system prompt; the classifier fingerprint is opt-in and how to record it; how to sign a model, build its AIBOM and pin the signer for G6 (the example admission policy now uses the key-based signer the kit verifies); the G13 findings format; the release stage runs in the client's release job for now; the workflow snippets can start the evaluation by hand; offline OSV in troubleshooting; complete aisec-guard demo steps.
 - Fail-open paths closed (found by an independent end-to-end audit):
   - G8 refuses the kit's offline `mock:` targets as evidence (`oracle:mock-target`, CRITICAL).
   - The classifier fingerprint and `guards/measure_guards.py` stop when the model cannot be reached, instead of recording every text as flagged (score 1.0).

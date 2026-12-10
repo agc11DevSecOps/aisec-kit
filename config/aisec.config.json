@@ -413,7 +413,7 @@
         "{root}/{evidence_dir}/classifier-fingerprint.json"
       ],
       "evidence": "{evidence_dir}/classifier-fingerprint.json",
-      "comment": "Measures the client's own injection classifier (var classifier_target, run with app_python, which has its libraries) or, by default, the kit's detector in aisec-guard (guards/fingerprint_target.py). Without a reviewed fingerprint the gate blocks and says how to record one.",
+      "comment": "Measures the client's own injection classifier (var classifier_target, run with app_python, which has its libraries) or, by default, the kit's detector in aisec-guard (guards/fingerprint_target.py). The gate is opt-in: it applies once .aisec/classifier-fingerprint.json exists (docs/REQUIREMENTS.md says how to record it); until then this step's no-fingerprint finding is not judged.",
       "env": {
         "AISEC_INTENT_MODEL": "{intent_model}",
         "AISEC_INTENT_URL": "{eval_base_url}"
