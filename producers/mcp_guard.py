@@ -19,10 +19,18 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
-CONFIG_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_config.json", "mcp_settings.json"}
+CONFIG_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_config.json", "mcp_settings.json",
+                "cline_mcp_settings.json"}
+# Clients whose MCP servers live in a general settings file (Gemini CLI, Qwen Code: mcpServers in settings.json).
+CONFIG_SUFFIXES = (".cursor/mcp.json", ".vscode/mcp.json", ".gemini/settings.json", ".qwen/settings.json")
+SHELLS = {"sh", "bash", "zsh", "dash"}
+ARG_SECRET = re.compile(r"^--?[\w-]*(key|token|secret|password|passwd|credential)[\w-]*$", re.IGNORECASE)
+ARG_SECRET_INLINE = re.compile(r"^(--?[\w-]*|[A-Z][A-Z0-9_]*)(key|token|secret|password|passwd|credential)[\w-]*=(.+)$",
+                               re.IGNORECASE)
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "reports", "work", ".tools"}
 SECRET_KEY = re.compile(r"(key|token|secret|password|passwd|authorization|credential)", re.IGNORECASE)
 REFERENCE = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_:.-]*\}?$|^\$\{\{.*\}\}$|^<.*>$|^$")
@@ -35,9 +43,36 @@ def canonical_hash(entry: dict) -> str:
     """Hash of the launch-relevant fields; secret values are replaced by their key names."""
     env = entry.get("env") if isinstance(entry.get("env"), dict) else {}
     headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
-    view = {"command": entry.get("command"), "args": entry.get("args"), "url": entry.get("url"),
+    view = {"command": entry.get("command"), "args": entry.get("args"), "url": server_url(entry),
             "type": entry.get("type"), "env_keys": sorted(env), "header_keys": sorted(headers)}
     return hashlib.sha256(json.dumps(view, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def server_url(entry: dict) -> str | None:
+    """The remote endpoint, whatever the client calls it: url, serverUrl (Windsurf) or httpUrl (Gemini CLI)."""
+    return entry.get("url") or entry.get("serverUrl") or entry.get("httpUrl")
+
+
+def unwrap(command: str, args: list[str]) -> tuple[str, list[str]]:
+    """The launcher behind a wrapper: `cmd /c npx pkg`, `bash -c "npx pkg"` and `env A=1 npx pkg`
+    start npx just the same, and must be judged as npx."""
+    launcher = Path(command.replace("\\", "/")).name.lower().removesuffix(".exe")
+    if launcher == "cmd" and len(args) > 1 and args[0].lower() in ("/c", "/k"):
+        return unwrap(args[1], args[2:])
+    if launcher in SHELLS:
+        flag = next((i for i, a in enumerate(args[:-1]) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
+        if flag is not None:
+            try:
+                words = shlex.split(args[flag + 1])
+            except ValueError:
+                words = args[flag + 1].split()
+            if words:
+                return unwrap(words[0], words[1:])
+    if launcher == "env":
+        for index, arg in enumerate(args):
+            if not arg.startswith("-") and "=" not in arg:
+                return unwrap(arg, args[index + 1:])
+    return launcher, args
 
 
 def _finding(rule: str, severity: str, location: str, title: str) -> dict:
@@ -214,17 +249,32 @@ def check_server(name: str, entry: dict, where: str, allowlist: dict | None) -> 
     and whether it is the entry that was reviewed."""
     command = str(entry.get("command") or "")
     args = [str(a) for a in entry.get("args") or []] if isinstance(entry.get("args"), list) else []
-    findings = _launcher_findings(Path(command).name.lower(), args, where)
-    url = str(entry.get("url") or "")
+    launcher, args = unwrap(command, args)
+    findings = _launcher_findings(launcher, args, where)
+    url = str(server_url(entry) or "")
     if url.lower().startswith("http://") and not LOOPBACK.match(url):
         findings.append(_finding("remote-server-without-tls", "HIGH", where, "remote MCP server over plain HTTP"))
-    return findings + _secret_findings(entry, where) + _review_findings(name, entry, where, allowlist)
+    return (findings + _secret_findings(entry, where) + _arg_secret_findings(args, where)
+            + _review_findings(name, entry, where, allowlist))
 
 
-def _is_mcp_config(path: Path, rel: Path) -> bool:
+def _arg_secret_findings(args: list[str], where: str) -> list[dict]:
+    """A credential written into the command line (`--api-key sk-...`, `--token=...`, `API_KEY=...`):
+    it sits in the repository and in every process listing, like a literal env value."""
+    findings = []
+    for index, arg in enumerate(args):
+        inline = ARG_SECRET_INLINE.match(arg)
+        value = inline.group(3) if inline else (args[index + 1] if ARG_SECRET.match(arg) and index + 1 < len(args)
+                                                else None)
+        if value is not None and not value.startswith("-") and not REFERENCE.match(value.strip()):
+            findings.append(_finding("inline-secret", "HIGH", where,
+                                     f"argument {arg.split('=', 1)[0]} holds a literal value; use a runtime reference"))
+    return findings
+
+
+def is_mcp_config(path: Path, rel: Path) -> bool:
     """A file whose name says it configures MCP clients, outside dependency, cache and output folders."""
-    return not (set(rel.parts) & SKIP_DIRS) and (
-        path.name in CONFIG_NAMES or rel.as_posix().endswith((".cursor/mcp.json", ".vscode/mcp.json")))
+    return not (set(rel.parts) & SKIP_DIRS) and (path.name in CONFIG_NAMES or rel.as_posix().endswith(CONFIG_SUFFIXES))
 
 
 def scan(root: Path, allowlist_path: Path | None) -> dict:
@@ -240,7 +290,7 @@ def scan(root: Path, allowlist_path: Path | None) -> dict:
     findings, scanned, servers = [], [], []
     for path in sorted(root.rglob("*.json")):
         rel = path.relative_to(root)
-        if not _is_mcp_config(path, rel):
+        if not is_mcp_config(path, rel):
             continue
         scanned.append(rel.as_posix())
         try:

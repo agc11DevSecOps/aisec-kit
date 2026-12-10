@@ -53,7 +53,18 @@ MANIFEST_LOCKS = {
     "composer.json": {"composer.lock"},
     "pubspec.yaml": {"pubspec.lock"},
     "mix.exs": {"mix.lock"},
+    "build.gradle": {"gradle.lockfile"},
+    "build.gradle.kts": {"gradle.lockfile"},
+    # No lockfile OSV-Scanner can read offline: what Maven or conda will install is not audited, so
+    # these are reported (HIGH) rather than passed. osv_exclude takes them out with a stated reason.
+    "pom.xml": set(),
+    "environment.yml": set(),
+    "environment.yaml": set(),
 }
+# setup.py and setup.cfg install what install_requires lists: a pinned requirements file or a Python
+# lockfile next to them makes them auditable.
+SETUP_FILES = {"setup.py", "setup.cfg"}
+PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "pylock.toml"}
 REQUIREMENTS = re.compile(r"(^|.*[-_.])requirements([-_.].*)?\.(txt|in)$")
 REQ_LINE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(===?)\s*[^\s;\\]+")
 # `name @ https://...whl --hash=sha256:...`: pinned by URL and content hash (spaCy models, for example).
@@ -118,7 +129,7 @@ def classify(root: Path, files: list[str], exclude: list[str]) -> tuple[list[tup
         name, parent = PurePosixPath(f).name, str(PurePosixPath(f).parent)
         if name in NATIVE_LOCKFILES:
             locks.append(("", f))
-        elif REQUIREMENTS.match(name):
+        elif is_requirements(f):
             if _read(root / f, is_pinned_requirements):
                 locks.append(("requirements.txt", f))
             elif not _pinned_sibling(root, parent, name, by_dir.get(parent, set())):
@@ -136,16 +147,33 @@ def _read(path: Path, test) -> bool:
 def _pinned_sibling(root: Path, parent: str, name: str, siblings: set[str]) -> bool:
     """Another requirements file in the same folder pins exact versions (e.g. requirements-lock.txt
     next to a requirements.txt of ranges): the ranges are then audited through it."""
-    return any(REQUIREMENTS.match(n) and n != name and _read(root / parent / n, is_pinned_requirements)
+    return any(is_requirements(f"{parent}/{n}") and n != name and _read(root / parent / n, is_pinned_requirements)
                for n in siblings)
 
 
 def _manifest_without_lock(root: Path, f: str, name: str, siblings: set[str]) -> bool:
     """A manifest (pyproject.toml, package.json, Pipfile, ...) with none of its lockfiles next to it.
     A pyproject.toml that only configures tools has nothing to install and needs none."""
+    if name in SETUP_FILES:
+        parent = str(PurePosixPath(f).parent)
+        return (_read(root / f, lambda text: "install_requires" in text) and not PYTHON_LOCKS & siblings
+                and not _pinned_sibling(root, parent, "", siblings))
     if name not in MANIFEST_LOCKS or MANIFEST_LOCKS[name] & siblings:
         return False
     return name != "pyproject.toml" or _read(root / f, has_dependencies)
+
+
+def is_requirements(path: str) -> bool:
+    """A pip requirements file: requirements*.txt / *.in by name, or any .txt / .in inside a
+    requirements/ folder (requirements/base.txt, requirements/prod.in)."""
+    pure = PurePosixPath(path)
+    return bool(REQUIREMENTS.match(pure.name)) or (pure.parent.name == "requirements"
+                                                    and pure.suffix in (".txt", ".in"))
+
+
+def everything_glob(pattern: str) -> bool:
+    """A pattern such as "*" or "**/*" excludes every file: G3 would audit nothing and pass."""
+    return pattern.replace("*", "").replace("/", "").replace(".", "") == ""
 
 
 def has_dependencies(pyproject: str) -> bool:
@@ -193,6 +221,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     root = args.root.resolve()
     exclude = [p.strip() for p in args.exclude.split(",") if p.strip()]
+    if any(everything_glob(p) for p in exclude):
+        print(f"osv_lockfiles: --exclude {args.exclude!r} would exclude every file; name the folders instead",
+              file=sys.stderr)
+        return 2
     if args.out.exists():
         args.out.unlink()
 

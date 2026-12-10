@@ -1,0 +1,9 @@
+# Copy to .github/CODEOWNERS and replace @your-org/security with the people or team who own
+# your security decisions. With "Require review from Code Owners" on main, a pull request that
+# changes what the aisec gates read (policy, exceptions, profiles, pinned prompts, the secrets
+# baseline, scanner ignore files, the workflow) needs their approval to merge.
+/.aisec/                    @your-org/security
+/.secrets.baseline          @your-org/security
+/.semgrepignore             @your-org/security
+/.github/workflows/         @your-org/security
+/.github/CODEOWNERS         @your-org/security

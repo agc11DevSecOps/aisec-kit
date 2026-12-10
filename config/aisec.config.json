@@ -103,7 +103,10 @@
         "--out",
         "{root}/{evidence_dir}/gateway-guard.json"
       ],
-      "evidence": "{evidence_dir}/gateway-guard.json"
+      "evidence": "{evidence_dir}/gateway-guard.json",
+      "reads": [
+        ".aisec/mcp-gateway.json"
+      ]
     },
     {
       "id": "secrets",
@@ -461,7 +464,9 @@
         "--config",
         "{root}/.aisec/deep-reviews.json",
         "--out",
-        "{root}/{evidence_dir}/deep-reviews.json"
+        "{root}/{evidence_dir}/deep-reviews.json",
+        "--today",
+        "{today}"
       ],
       "evidence": "{evidence_dir}/deep-reviews.json"
     },

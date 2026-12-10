@@ -47,7 +47,7 @@ class ArchitectureDocTests(unittest.TestCase):
         import sys
         sys.path.insert(0, str(KIT / "producers"))
         import mcp_guard
-        for name in mcp_guard.CONFIG_NAMES | {".cursor/mcp.json", ".vscode/mcp.json"}:
+        for name in mcp_guard.CONFIG_NAMES | set(mcp_guard.CONFIG_SUFFIXES):
             self.assertIn(f"`{name}`", DOC, name)
 
     def test_the_product_needs_no_particular_machine(self) -> None:

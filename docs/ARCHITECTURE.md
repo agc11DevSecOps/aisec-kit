@@ -117,7 +117,7 @@ Codex, Aider or any other.
 | --- | --- |
 | A coding agent commits code | The pre-commit hook runs for any commit, by a person or by an agent |
 | An agent skips the hook (`--no-verify`) | The CI runs the same gates; make it a required check |
-| The repository's MCP client configuration | G12 reviews `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`, `mcp_config.json` and `mcp_settings.json`: unpinned packages, plain HTTP, inline secrets, servers not on the allowlist |
+| The repository's MCP client configuration | G12 reviews `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.gemini/settings.json`, `.qwen/settings.json`, `claude_desktop_config.json`, `mcp_config.json`, `mcp_settings.json` and `cline_mcp_settings.json`: unpinned packages (also behind `cmd /c`, `bash -c` or `env`), plain HTTP (`url`, `serverUrl`, `httpUrl`), secrets in env, headers or arguments, servers not on the allowlist |
 | Coding agents running inside CI | G11 recognises agent actions and CLIs (Claude Code, Codex, Gemini CLI, Copilot, OpenHands, Aider, opencode, cursor-agent, goose, amp) and blocks untrusted input combined with secrets or write tokens |
 | The agents' path to tools at runtime | G15: an editor that accepts an MCP server by URL can point at agentgateway's `:3000` instead of reaching the servers directly |
 

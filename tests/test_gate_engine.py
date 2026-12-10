@@ -303,10 +303,11 @@ class ExceptionTests(GateTestCase):
         self.assertEqual(result.expired_exceptions[0]["expired"], "2026-11-01")
 
     def test_self_approved_exception_rejected(self) -> None:
-        self.ws.write("exc.json", {"exceptions": [{"gate": "G", "fingerprint": "f", "owner": "dev",
-                                                   "approved_by": "dev", "reason": "r", "expires": "2027-01-01"}]})
-        with self.assertRaises(ge.PolicyError):
-            ge.load_exceptions(self.ws.root / "exc.json")
+        for approver in ("dev", "Dev", "@dev "):  # a change of case is not a second person
+            self.ws.write("exc.json", {"exceptions": [{"gate": "G", "fingerprint": "f", "owner": "dev",
+                                                       "approved_by": approver, "reason": "r", "expires": "2027-01-01"}]})
+            with self.assertRaises(ge.PolicyError, msg=approver):
+                ge.load_exceptions(self.ws.root / "exc.json")
 
 
     def _self(self, **extra) -> dict:
@@ -442,7 +443,7 @@ class PolicyDriftTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "policy.json"
             path.write_text(json.dumps(policy), encoding="utf-8")
-            return ge.load_policy(path)
+            return ge.load_policy(path, self.TODAY)
 
     def test_a_disabled_gate_is_an_accepted_risk_on_every_report(self) -> None:
         policy = self.write(self.local(disabled_gates=[self.ACCEPTED]))
@@ -469,9 +470,22 @@ class PolicyDriftTests(unittest.TestCase):
             with self.assertRaises(ge.PolicyError, msg=str(broken)):
                 self.write(self.local(disabled_gates=[broken]))
 
-    def test_one_person_repositories_may_approve_their_own(self) -> None:
-        policy = self.write(self.local(single_maintainer=True, disabled_gates=[dict(self.ACCEPTED, approved_by="alice")]))
+    def test_one_person_repositories_may_approve_their_own_for_30_days(self) -> None:
+        own = dict(self.ACCEPTED, approved_by="alice", approved_on="2026-11-20", expires="2026-12-20")
+        policy = self.write(self.local(single_maintainer=True, disabled_gates=[own]))
         self.assertEqual(len(ge.accepted_risks(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY)), 1)
+        for broken in (dict(own, approved_on=None), dict(own, expires="2999-01-01"),
+                       dict(own, approved_on="2026-12-01", expires="2026-12-20")):  # approved_on after TODAY
+            broken = {k: v for k, v in broken.items() if v is not None}
+            with self.assertRaises(ge.PolicyError, msg=str(broken)):
+                self.write(self.local(single_maintainer=True, disabled_gates=[broken]))
+
+    def test_a_change_of_case_is_still_the_same_person(self) -> None:
+        for alias in ("Alice", " alice ", "@ALICE"):
+            self.assertTrue(ge.same_person("alice", alias))
+            with self.assertRaises(ge.PolicyError, msg=alias):
+                self.write(self.local(disabled_gates=[dict(self.ACCEPTED, approved_by=alias)]))
+        self.assertFalse(ge.same_person("alice", "alicia"))
 
 
 class SastRuleIdTests(unittest.TestCase):
