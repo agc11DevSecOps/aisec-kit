@@ -171,9 +171,16 @@ def is_requirements(path: str) -> bool:
                                                     and pure.suffix in (".txt", ".in"))
 
 
-def everything_glob(pattern: str) -> bool:
-    """A pattern such as "*" or "**/*" excludes every file: G3 would audit nothing and pass."""
-    return pattern.replace("*", "").replace("/", "").replace(".", "") == ""
+# Paths any repository with dependencies could have: an exclusion list that removes all of them
+# leaves G3 nothing to audit.
+PROBES = ("requirements.txt", "pyproject.toml", "package-lock.json", "Cargo.lock", "app/requirements.txt",
+          "src/web/package.json", "a/b/c/uv.lock", ".hidden/go.mod")
+
+
+def excludes_everything(patterns: list[str]) -> bool:
+    """Do these --exclude globs, together, cover every probe path ("*", "?*", "[!.]*", "**/*" ...)?
+    Judged by matching, the way the exclusion itself works, not by how the pattern is spelt."""
+    return bool(patterns) and all(excluded(probe, patterns) for probe in PROBES)
 
 
 def has_dependencies(pyproject: str) -> bool:
@@ -221,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     root = args.root.resolve()
     exclude = [p.strip() for p in args.exclude.split(",") if p.strip()]
-    if any(everything_glob(p) for p in exclude):
+    if excludes_everything(exclude):
         print(f"osv_lockfiles: --exclude {args.exclude!r} would exclude every file; name the folders instead",
               file=sys.stderr)
         return 2

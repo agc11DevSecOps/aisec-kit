@@ -2,6 +2,12 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Found by a third independent audit, from ordinary pull-request content:
+  - G1: a hash appended to a line (`# "version": "<40 hex>"`) hid a real secret on the same line, because detect-secrets' `--exclude-lines` drops the whole line. Pinned hashes are now dropped one candidate at a time, only when the candidate's own value is the hash.
+  - G0 and G11 read local composite actions: zizmor audits `action.yml` files as well as workflows, and G11 follows `uses: ./path` into the action's steps (three levels deep). A workflow calling `./.github/actions/x` that runs an agent on issue text passed both gates.
+  - G11 also finds agents started with `npm exec`, `npm x`, `bun x` and `pnpm exec`, by a path (`./node_modules/.bin/claude`), or with a single-quoted prompt.
+  - G12: an MCP server in a container referenced by tag (`:latest`) is HIGH and blocks, like an unpinned package; a tag can be pushed again after the review.
+  - G3: an `osv_exclude` that leaves nothing to audit is refused by what it matches (`?*`, `[!.]*` too), not by how it is spelt.
 - Fail-open paths closed (second independent audit, attacking the kit from a pull request):
   - A step that is skipped (a variable not set, no file it applies to) removes whatever sits at its evidence path. A report committed to the repository, or left by an earlier run, was judged as if this run had produced it.
   - `.aisec/vars.json` cannot set the built-in variables (`evidence_dir`, `kit`, `python`, `root`, `today`): pointing `evidence_dir` at committed fake reports let a pull request choose its verdict. An operator can still pass `--var`.

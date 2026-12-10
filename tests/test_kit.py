@@ -202,6 +202,27 @@ class AgentCiGuardTests(Repo):
                    "      - run: npm install @anthropic-ai/claude-code\n")
         self.assertEqual(self.rules(), set())  # installing is not running
 
+    def test_an_agent_inside_a_local_composite_action_is_found(self) -> None:
+        """A workflow that calls ./.github/actions/x runs whatever that action runs."""
+        self.write(".github/workflows/build.yml", "on: issue_comment\npermissions:\n  contents: read\njobs:\n  b:\n"
+                   "    steps:\n      - uses: ./.github/actions/greet\n        with:\n"
+                   "          key: ${{ secrets.ANTHROPIC_API_KEY }}\n")
+        self.write(".github/actions/greet/action.yml", "runs:\n  using: composite\n  steps:\n"
+                   "    - uses: ./.github/actions/inner\n")
+        self.write(".github/actions/inner/action.yaml", "runs:\n  using: composite\n  steps:\n    - shell: bash\n"
+                   "      run: npx -y @anthropic-ai/claude-code -p \"${{ github.event.comment.body }}\"\n")
+        self.assertTrue({"untrusted-trigger-with-privilege", "untrusted-text-in-prompt"} <= self.rules())
+        self.write(".github/actions/inner/action.yaml", "runs:\n  using: composite\n  steps:\n"
+                   "    - shell: bash\n      run: make test\n")
+        self.assertEqual(self.rules(), set())  # a local action that runs no agent is not an agent step
+
+    def test_npm_exec_paths_and_single_quoted_prompts_start_agents_too(self) -> None:
+        for script in ("npm exec -y @anthropic-ai/claude-code -- -p x", "npm x @openai/codex exec y",
+                       "./node_modules/.bin/claude -p x", "$HOME/.local/bin/aider --yes", "claude 'fix it'"):
+            self.assertTrue(agent_ci_guard.runs_an_agent(script), script)
+        for script in ("echo claude is fine", "git log --format=claude", "npm install @anthropic-ai/claude-code"):
+            self.assertFalse(agent_ci_guard.runs_an_agent(script), script)
+
     def test_findings_contract_feeds_the_gate(self) -> None:
         self.write(".github/workflows/triage.yml", VULNERABLE_WORKFLOW)
         self.write("ev.json", agent_ci_guard.scan(self.root))
@@ -230,6 +251,8 @@ class McpGuardTests(Repo):
         self.assertEqual(found["fetch"], {"unpinned-package"})
         self.assertEqual(found["remote"], {"remote-server-without-tls", "inline-secret"})
         self.assertEqual(found["box"], {"image-not-pinned-by-digest"})
+        self.assertIn("HIGH", {f["severity"] for f in mcp_guard.scan(self.root, None)["findings"]
+                               if f["rule"] == "image-not-pinned-by-digest"})  # blocks, like an unpinned package
         for clean in ("pinned", "pinned-py", "local"):
             self.assertNotIn(clean, found)
 
@@ -567,19 +590,38 @@ class CliTests(Repo):
             del os.environ["FAKE_DEPLOY_TOKEN"], os.environ["AISEC_API_KEY"]
 
     def test_g1_ignores_kit_hashes_and_fingerprints_but_not_other_hex(self) -> None:
-        # detect-secrets applies --exclude-lines as a Python regex search per line.
-        import re
-        config = aisec.load_config(KIT / "config" / "aisec.config.json")
-        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
-        pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
-        self.assertTrue(pattern.search('      "fingerprint": "308a86c3ad985914",'))
-        self.assertTrue(pattern.search('  "corpus_sha256": "' + "a" * 64 + '",'))
-        self.assertFalse(pattern.search('  "api_key": "308a86c3ad985914308a86c3ad985914",'))  # pragma: allowlist secret
+        sys.path.insert(0, str(KIT / "producers"))
+        import hashlib
+        import secrets_scope
+
+        def pinned(line: str, value: str) -> bool:
+            return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line)
+        fp, corpus, content = "308a86c3ad985914", "a" * 64, "e3" * 32  # pragma: allowlist secret
+        revision = hashlib.sha1(b"model revision").hexdigest()
+        self.assertTrue(pinned(f'      "fingerprint": "{fp}",', fp))
+        self.assertTrue(pinned(f'  "corpus_sha256": "{corpus}",', corpus))
+        self.assertFalse(pinned(f'  "api_key": "{fp * 2}",', fp * 2))
         # CycloneDX AIBOM: file hashes and the model revision (G6).
-        self.assertTrue(pattern.search('          "content": "' + "e3" * 32 + '"'))
-        self.assertTrue(pattern.search('      "version": "a8ded8e697ce7c355e395a0df51f94adb4a2fd27",'))  # pragma: allowlist secret
-        self.assertFalse(pattern.search('      "content": "' + "e3" * 20 + '"'))
-        self.assertFalse(pattern.search('      "token": "' + "e3" * 32 + '"'))
+        self.assertTrue(pinned(f'          "content": "{content}"', content))
+        self.assertTrue(pinned(f'      "version": "{revision}",', revision))
+        self.assertFalse(pinned('      "content": "' + "e3" * 20 + '"', "e3" * 20))
+        self.assertFalse(pinned(f'      "token": "{content}"', content))
+
+    def test_a_decoy_hash_on_the_line_does_not_hide_the_secret_next_to_it(self) -> None:
+        """detect-secrets' --exclude-lines dropped the whole line: a pinned-looking hash appended
+        to a line hid a real secret on it. Only the hash's own candidate may go."""
+        sys.path.insert(0, str(KIT / "producers"))
+        import hashlib
+        import secrets_scope
+        decoy = hashlib.sha1(b"decoy").hexdigest()
+        secret = "fake-not-a-real-key-" + "Q" * 12  # pragma: allowlist secret
+        self.write("app/cfg.py", f'aws_secret_access_key = "{secret}"  # "version": "{decoy}"\n')
+        h = lambda v: hashlib.sha1(v.encode()).hexdigest()  # noqa: E731
+        report = {"results": {"app/cfg.py": [
+            {"type": "Secret Keyword", "line_number": 1, "hashed_secret": h(secret)},
+            {"type": "Hex High Entropy String", "line_number": 1, "hashed_secret": h(decoy)}]}}
+        kept = secrets_scope.drop_pinned_hashes(report, self.root)["results"]["app/cfg.py"]
+        self.assertEqual([r["type"] for r in kept], ["Secret Keyword"])
 
     def test_g1_skips_public_signatures_but_still_scans_private_keys(self) -> None:
         import re

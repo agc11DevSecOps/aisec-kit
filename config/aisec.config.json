@@ -49,7 +49,8 @@
         "--offline",
         "--format",
         "sarif",
-        ".github/workflows"
+        "--collect=workflows,actions",
+        "."
       ],
       "capture_stdout": true,
       "evidence": "{evidence_dir}/zizmor.sarif",
@@ -123,9 +124,7 @@
         "detect-secrets",
         "scan",
         "--exclude-files",
-        "(^|/)(\\.git|reports|node_modules|\\.venv[^/]*)/|(^|/)\\.secrets\\.baseline$|\\.sig$|\\.pub\\.pem$",
-        "--exclude-lines",
-        "\"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*\"\\s*:\\s*\"[0-9a-f]{16,64}\"|\"content\"\\s*:\\s*\"[0-9a-f]{64}\"|\"(version|revision)\"\\s*:\\s*\"[0-9a-f]{40}\"|^\\s*(kit_)?ref:\\s*[\"']?[0-9a-f]{40}[\"']?\\s*$"
+        "(^|/)(\\.git|reports|node_modules|\\.venv[^/]*)/|(^|/)\\.secrets\\.baseline$|\\.sig$|\\.pub\\.pem$"
       ],
       "capture_stdout": true,
       "evidence": "{evidence_dir}/detect-secrets.json",

@@ -26,12 +26,15 @@ AGENT_ACTIONS = re.compile(
     r"^(anthropics/claude-code(-base)?-action|openai/codex-action|google-github-actions/run-gemini-cli|"
     r"google-gemini/gemini-cli-action|all-hands-ai/openhands[\w-]*|github/copilot[\w-]*|"
     r"sourcegraph/amp[\w-]*|block/goose[\w-]*)(@|$)", re.IGNORECASE)
+# The command alone or by a path (./node_modules/.bin/claude, $HOME/.local/bin/aider), then an option,
+# a subcommand or a quoted prompt.
 AGENT_CLI = re.compile(
-    r"(^|[\s;&|(])(claude|codex|gemini|aider|opencode|cursor-agent|goose|openhands|amp)\s+(-|exec|run|-p|\")", re.IGNORECASE)
+    r"(^|[\s;&|(])([\w.~${}/-]*/)?(claude|codex|gemini|aider|opencode|cursor-agent|goose|openhands|amp)"
+    r"\s+(-|exec|run|-p|\"|')", re.IGNORECASE)
 # The same agents started through a package runner, the way their own docs often show it:
-# `npx @anthropic-ai/claude-code -p ...`, `npx -y @google/gemini-cli`, `uvx --from aider-chat aider`.
+# `npx @anthropic-ai/claude-code -p ...`, `npm exec -y @google/gemini-cli`, `uvx --from aider-chat aider`.
 AGENT_PACKAGES = re.compile(
-    r"(^|[\s;&|(])(npx|bunx|pnpx|pnpm\s+dlx|yarn\s+dlx|uvx|pipx\s+run)\b[^\n;&|]*?"
+    r"(^|[\s;&|(])(npx|bunx|bun\s+x|pnpx|pnpm\s+dlx|pnpm\s+exec|yarn\s+dlx|npm\s+exec|npm\s+x|uvx|pipx\s+run)\b[^\n;&|]*?"
     r"(@anthropic-ai/claude-code|@openai/codex|@google/gemini-cli|aider-chat|opencode-ai|@sourcegraph/amp|"
     r"cursor-agent|goose-ai|openhands-ai)\b", re.IGNORECASE)
 UNTRUSTED_TRIGGERS = {"pull_request_target", "issues", "issue_comment", "pull_request_review",
@@ -84,14 +87,51 @@ def _write_permissions(perms: object) -> tuple[bool, bool]:
     return True, False
 
 
-def _agent_steps(job: dict) -> list[tuple[int, dict]]:
-    """(index, step) of every step that runs a known coding agent, as an action or on the command line."""
+def _agent_steps(job: dict, root: Path | None = None) -> list[tuple[int, dict]]:
+    """(index, step) of every step that runs a known coding agent: as an action, on the command line,
+    or inside a local composite action it calls (`uses: ./.github/actions/x`), which is then judged
+    with the action's steps folded into the calling step."""
     steps = []
     for index, step in enumerate(job.get("steps") or []):
-        if isinstance(step, dict) and (AGENT_ACTIONS.match(str(step.get("uses", "")))
-                                       or runs_an_agent(str(step.get("run", "")))):
+        if not isinstance(step, dict):
+            continue
+        uses = str(step.get("uses", ""))
+        inner = local_action_steps(root, uses) if root is not None and uses.startswith("./") else []
+        if inner and any(_is_agent_step(s) for s in inner):
+            steps.append((index, {**step, "composite_steps": inner}))
+        elif _is_agent_step(step):
             steps.append((index, step))
     return steps
+
+
+def _is_agent_step(step: dict) -> bool:
+    """Does this step run a coding agent, as a known action or on its command line?"""
+    return bool(AGENT_ACTIONS.match(str(step.get("uses", ""))) or runs_an_agent(str(step.get("run", ""))))
+
+
+def local_action_steps(root: Path, uses: str, depth: int = 0) -> list[dict]:
+    """The steps of a local composite action (`./path` with an action.yml or action.yaml), with the
+    local actions it calls in turn expanded (three levels at most); [] when it is not one."""
+    folder = (root / uses.removeprefix("./")).resolve()
+    if depth > 3 or not folder.is_relative_to(root.resolve()):
+        return []
+    for name in ("action.yml", "action.yaml"):
+        if (folder / name).is_file():
+            try:
+                action = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
+            except (yaml.YAMLError, UnicodeDecodeError):
+                return [{"run": "unparseable local action", "uses": uses}]
+            break
+    else:
+        return []
+    runs = action.get("runs") if isinstance(action, dict) else None
+    steps = [s for s in (runs.get("steps") or []) if isinstance(s, dict)] if isinstance(runs, dict) else []
+    expanded = []
+    for step in steps:
+        expanded.append(step)
+        if str(step.get("uses", "")).startswith("./"):
+            expanded += local_action_steps(root, str(step["uses"]), depth + 1)
+    return expanded
 
 
 def _job_findings(job: dict, workflow: dict, untrusted: list[str], where: str) -> list[dict]:
@@ -137,7 +177,7 @@ def _agent_step_findings(step: dict, where: str) -> list[dict]:
     return findings
 
 
-def scan_github_workflow(path: Path, rel: str) -> list[dict]:
+def scan_github_workflow(path: Path, rel: str, root: Path | None = None) -> list[dict]:
     """Every job of a GitHub Actions workflow that runs a coding agent: the job's exposure
     (_job_findings), then each agent step (_agent_step_findings)."""
     try:
@@ -149,7 +189,7 @@ def scan_github_workflow(path: Path, rel: str) -> list[dict]:
     findings = []
     untrusted = sorted(_triggers(workflow) & UNTRUSTED_TRIGGERS)
     for job_name, job in workflow["jobs"].items():
-        agent_steps = _agent_steps(job) if isinstance(job, dict) else []
+        agent_steps = _agent_steps(job, root) if isinstance(job, dict) else []
         if not agent_steps:
             continue
         where = f"{rel}:{job_name}"
@@ -192,7 +232,7 @@ def scan(root: Path) -> dict:
     for path in sorted(workflow_dir.glob("*.y*ml")) if workflow_dir.is_dir() else []:
         rel = path.relative_to(root).as_posix()
         scanned.append(rel)
-        findings += scan_github_workflow(path, rel)
+        findings += scan_github_workflow(path, rel, root)
     for name in (".gitlab-ci.yml", ".gitlab-ci.yaml"):
         if (root / name).is_file():
             scanned.append(name)
