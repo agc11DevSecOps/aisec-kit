@@ -6,6 +6,7 @@
   - G11 follows a job-level local reusable workflow (`uses: ./.github/workflows/x.yml`) and judges its agent steps with the caller's trigger and token: an `issue_comment` caller and a `workflow_call` callee passed every gate.
   - G11 reads the repository scripts a step runs (`./scripts/triage.sh`, `bash ci/x.sh`, `python tools/x.py`): an agent started from a script was not seen.
   - G12: every package `npx -p` installs must be exact; only the first was checked.
+  - README "limits" says what G11 sees and does not see, and that G1 does not report a hex value in the shape of a pinned hash.
 - Found by a third independent audit, from ordinary pull-request content:
   - G1: a hash appended to a line (`# "version": "<40 hex>"`) hid a real secret on the same line, because detect-secrets' `--exclude-lines` drops the whole line. Pinned hashes are now dropped one candidate at a time, only when the candidate's own value is the hash.
   - G0 and G11 read local composite actions: zizmor audits `action.yml` files as well as workflows, and G11 follows `uses: ./path` into the action's steps (three levels deep). A workflow calling `./.github/actions/x` that runs an agent on issue text passed both gates.
