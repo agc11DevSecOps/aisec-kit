@@ -110,8 +110,9 @@ def _agent_steps(job: dict, root: Path | None = None) -> list[tuple[int, dict]]:
 def _is_agent_step(step: dict) -> bool:
     """Does this step run a coding agent, as a known action, on its command line, or in a
     repository script that its command line runs (folded in as `script_text`)?"""
+    script = re.sub(r"[\"'`,\[\]()]", " ", str(step.get("script_text", "")))  # ["claude", "-p"], os.system("…")
     return bool(AGENT_ACTIONS.match(str(step.get("uses", "")))
-                or runs_an_agent(str(step.get("run", "")) + "\n" + str(step.get("script_text", ""))))
+                or runs_an_agent(str(step.get("run", ""))) or runs_an_agent(script))
 
 
 SCRIPT_REF = re.compile(r"(?<![\w$/{-])(\.{0,2}/?[\w.-]+(?:/[\w.-]+)*\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|ps1|rb|pl))\b")
@@ -234,8 +235,10 @@ def _agent_jobs(job: dict, where: str, root: Path | None, depth: int = 0) -> lis
     for name, inner in called.items():
         # The called job's token can only narrow the caller's: judge with the caller's grant unless
         # the called job declares its own, and with whatever the caller passes in (secrets, with).
-        merged = {**inner, "permissions": inner.get("permissions", job.get("permissions")),
-                  "caller_secrets": job.get("secrets"), "caller_with": job.get("with")}
+        merged = {**inner, "caller_secrets": job.get("secrets"), "caller_with": job.get("with")}
+        granted = inner.get("permissions", job.get("permissions"))
+        if granted is not None:  # else the caller's workflow-level permissions apply, as for any job
+            merged["permissions"] = granted
         found += _agent_jobs(merged, f"{where}->{uses}:{name}", root, depth + 1)
     return found
 

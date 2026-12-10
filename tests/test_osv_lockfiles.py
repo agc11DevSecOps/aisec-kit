@@ -154,7 +154,7 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(self.run_producer("--exclude", "*/fixtures/*,labs/*"), 0)  # ordinary exclusions still work
 
     def test_excluded_fixtures_are_ignored(self) -> None:
-        self.write("fase6/fixtures/osv-offline-npm/package-lock.json", "{}")
+        self.write("lab6/fixtures/osv-offline-npm/package-lock.json", "{}")
         self.assertEqual(self.run_producer("--exclude", "*/fixtures/*"), 0)
         self.assertEqual(json.loads(self.out.read_text())["aisec"]["lockfiles"], [])
 
