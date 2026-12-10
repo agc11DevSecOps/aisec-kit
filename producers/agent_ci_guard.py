@@ -97,6 +97,9 @@ def _agent_steps(job: dict, root: Path | None = None) -> list[tuple[int, dict]]:
             continue
         uses = str(step.get("uses", ""))
         inner = local_action_steps(root, uses) if root is not None and uses.startswith("./") else []
+        if root is not None:
+            step = with_scripts(root, step)
+            inner = [with_scripts(root, s) for s in inner]
         if inner and any(_is_agent_step(s) for s in inner):
             steps.append((index, {**step, "composite_steps": inner}))
         elif _is_agent_step(step):
@@ -105,8 +108,27 @@ def _agent_steps(job: dict, root: Path | None = None) -> list[tuple[int, dict]]:
 
 
 def _is_agent_step(step: dict) -> bool:
-    """Does this step run a coding agent, as a known action or on its command line?"""
-    return bool(AGENT_ACTIONS.match(str(step.get("uses", ""))) or runs_an_agent(str(step.get("run", ""))))
+    """Does this step run a coding agent, as a known action, on its command line, or in a
+    repository script that its command line runs (folded in as `script_text`)?"""
+    return bool(AGENT_ACTIONS.match(str(step.get("uses", "")))
+                or runs_an_agent(str(step.get("run", "")) + "\n" + str(step.get("script_text", ""))))
+
+
+SCRIPT_REF = re.compile(r"(?<![\w$/{-])(\.{0,2}/?[\w.-]+(?:/[\w.-]+)*\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|ps1|rb|pl))\b")
+MAX_SCRIPT_BYTES = 1_000_000
+
+
+def with_scripts(root: Path, step: dict) -> dict:
+    """The step with the text of the repository scripts its `run` names (`./scripts/triage.sh`,
+    `bash ci/run.sh`, `python tools/x.py`) as `script_text`: an agent started from a script is
+    still started by this step."""
+    run = str(step.get("run", ""))
+    texts, base = [], root.resolve()
+    for name in dict.fromkeys(m.group(1) for m in SCRIPT_REF.finditer(run)):
+        path = (base / name).resolve()
+        if path.is_relative_to(base) and path.is_file() and path.stat().st_size <= MAX_SCRIPT_BYTES:
+            texts.append(path.read_text(encoding="utf-8", errors="replace"))
+    return {**step, "script_text": "\n".join(texts)} if texts else step
 
 
 def local_action_steps(root: Path, uses: str, depth: int = 0) -> list[dict]:
@@ -189,14 +211,46 @@ def scan_github_workflow(path: Path, rel: str, root: Path | None = None) -> list
     findings = []
     untrusted = sorted(_triggers(workflow) & UNTRUSTED_TRIGGERS)
     for job_name, job in workflow["jobs"].items():
-        agent_steps = _agent_steps(job, root) if isinstance(job, dict) else []
-        if not agent_steps:
+        if not isinstance(job, dict):
             continue
         where = f"{rel}:{job_name}"
-        findings += _job_findings(job, workflow, untrusted, where)
-        for index, step in agent_steps:
-            findings += _agent_step_findings(step, f"{where}:step{index + 1}")
+        for job_where, agent_job, agent_steps in _agent_jobs(job, where, root):
+            findings += _job_findings(agent_job, workflow, untrusted, job_where)
+            for index, step in agent_steps:
+                findings += _agent_step_findings(step, f"{job_where}:step{index + 1}")
     return findings
+
+
+def _agent_jobs(job: dict, where: str, root: Path | None, depth: int = 0) -> list[tuple[str, dict, list]]:
+    """(location, job, agent steps) for this job, and for the jobs of a local reusable workflow it
+    calls (`uses: ./.github/workflows/x.yml`), three levels deep. A called job is judged with the
+    caller's triggers and the caller's token: the attacker's text arrives with the caller's event."""
+    uses = str(job.get("uses", ""))
+    if not (root is not None and uses.startswith("./") and depth < 3):
+        steps = _agent_steps(job, root)
+        return [(where, job, steps)] if steps else []
+    called = local_workflow_jobs(root, uses)
+    found = []
+    for name, inner in called.items():
+        # The called job's token can only narrow the caller's: judge with the caller's grant unless
+        # the called job declares its own, and with whatever the caller passes in (secrets, with).
+        merged = {**inner, "permissions": inner.get("permissions", job.get("permissions")),
+                  "caller_secrets": job.get("secrets"), "caller_with": job.get("with")}
+        found += _agent_jobs(merged, f"{where}->{uses}:{name}", root, depth + 1)
+    return found
+
+
+def local_workflow_jobs(root: Path, uses: str) -> dict:
+    """The jobs of a local reusable workflow (`./.github/workflows/x.yml`, optional @ref ignored)."""
+    path = (root / uses.removeprefix("./").split("@", 1)[0]).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        return {}
+    try:
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError):
+        return {"unparseable": {"steps": [{"run": "unparseable reusable workflow"}]}}
+    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+    return {k: v for k, v in jobs.items() if isinstance(v, dict)} if isinstance(jobs, dict) else {}
 
 
 def scan_gitlab_ci(path: Path, rel: str) -> list[dict]:

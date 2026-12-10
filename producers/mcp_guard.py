@@ -95,12 +95,20 @@ def _package_args(args: list[str]) -> list[str]:
     return names
 
 
+def npm_packages(args: list[str]) -> list[str]:
+    """What npx installs: every -p/--package named (the positional is then only the command to run),
+    else the first positional. Each must be exact."""
+    explicit = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-p", "--package")]
+    explicit += [a.split("=", 1)[1] for a in args if a.startswith("--package=")]
+    return explicit or _package_args(args)[:1]
+
+
 def _launcher_findings(launcher: str, args: list[str], where: str) -> list[dict]:
     """What the launcher command allows to change after review: an npm or Python package without an
     exact version, a container image by tag instead of digest, or a container whose isolation is undone."""
     if launcher in ("npx", "bunx", "pnpm", "yarn"):
-        packages = _package_args(args)[:1]
-        if not packages or not EXACT_NPM.match(packages[0]):
+        packages = npm_packages(args)
+        if not packages or not all(EXACT_NPM.match(p) for p in packages):
             return [_finding("unpinned-package", "HIGH", where,
                              "npm package without an exact version: it can change after review")]
     elif launcher in ("uvx", "pipx", "uv"):

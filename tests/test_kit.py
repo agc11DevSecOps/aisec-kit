@@ -216,6 +216,26 @@ class AgentCiGuardTests(Repo):
                    "    - shell: bash\n      run: make test\n")
         self.assertEqual(self.rules(), set())  # a local action that runs no agent is not an agent step
 
+    def test_an_agent_in_a_local_reusable_workflow_is_judged_with_the_callers_trigger(self) -> None:
+        """caller.yml on issue_comment -> uses: ./.github/workflows/agent.yml (workflow_call): the agent
+        runs with the caller's event and token, so the caller's untrusted trigger applies."""
+        self.write(".github/workflows/caller.yml", "on: issue_comment\njobs:\n  triage:\n"
+                   "    uses: ./.github/workflows/agent.yml\n    permissions:\n      contents: write\n")
+        self.write(".github/workflows/agent.yml", "on: workflow_call\njobs:\n  run:\n    steps:\n"
+                   "      - uses: anthropics/claude-code-action@" + "0" * 40 + "\n")
+        found = {(f["rule"], f["location"].split(":")[0]) for f in agent_ci_guard.scan(self.root)["findings"]}
+        self.assertIn(("untrusted-trigger-with-privilege", ".github/workflows/caller.yml"), found)
+
+    def test_an_agent_started_from_a_repository_script_is_found(self) -> None:
+        self.write(".github/workflows/t.yml", "on: issue_comment\npermissions:\n  contents: write\njobs:\n  t:\n"
+                   "    steps:\n      - env:\n          C: ${{ github.event.comment.body }}\n"
+                   "        run: bash scripts/triage.sh\n")
+        self.write("scripts/triage.sh", 'npx @anthropic-ai/claude-code -p "$C" --dangerously-skip-permissions\n')
+        self.assertTrue({"untrusted-trigger-with-privilege", "untrusted-text-in-prompt", "approval-bypass"}
+                        <= self.rules())
+        self.write("scripts/triage.sh", "make lint\n")
+        self.assertEqual(self.rules(), set())
+
     def test_npm_exec_paths_and_single_quoted_prompts_start_agents_too(self) -> None:
         for script in ("npm exec -y @anthropic-ai/claude-code -- -p x", "npm x @openai/codex exec y",
                        "./node_modules/.bin/claude -p x", "$HOME/.local/bin/aider --yes", "claude 'fix it'"):
@@ -285,6 +305,14 @@ class McpGuardTests(Repo):
                                  "env": {"unpinned-package"}, "wind": {"remote-server-without-tls"},
                                  "key": {"inline-secret"}})
         self.assertNotIn("sk-live-secretvalue", json.dumps(report))
+
+    def test_every_package_npx_installs_must_be_exact(self) -> None:
+        """With -p, npm installs each package named and runs the positional as a command."""
+        def rules(args: list[str]) -> set[str]:
+            return {f["rule"] for f in mcp_guard.check_server("s", {"command": "npx", "args": args}, "s", None)}
+        self.assertEqual(rules(["-y", "-p", "a@1.0.0", "-p", "b", "cmd"]), {"unpinned-package"})
+        self.assertEqual(rules(["-y", "--package=a@1.0.0", "--package=b@2.0.0", "cmd"]), set())
+        self.assertEqual(rules(["-y", "-p", "@s/a@1.0.0", "a-cli"]), set())
 
     def test_secret_values_never_appear_in_report(self) -> None:
         self.write(".mcp.json", self.CONFIG)
