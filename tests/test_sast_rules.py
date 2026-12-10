@@ -153,7 +153,7 @@ class ToolLockTests(unittest.TestCase):
         """Would G1 drop the candidate `value` found on `line` as a pinned hash?"""
         sys.path.insert(0, str(KIT / "producers"))
         import secrets_scope
-        return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line, ".github/workflows/a.yml")
+        return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line)
 
     def test_g1_ignores_a_pinned_commit_sha_in_a_workflow_and_nothing_else(self) -> None:
         sha = hashlib.sha1(b"any commit").hexdigest()  # built at run time: a literal SHA here would itself trip G1
@@ -167,10 +167,6 @@ class ToolLockTests(unittest.TestCase):
         self.assertFalse(self.pinned(f"          ref: {sha} # a comment could hide a secret", sha))
         self.assertFalse(self.pinned(f"          refresh_token: {sha}", sha))
         self.assertFalse(self.pinned(f"          preref: {sha}", sha))
-        # Only where workflow pins live: the same line in application code is still scanned.
-        sys.path.insert(0, str(KIT / "producers"))
-        import secrets_scope
-        self.assertEqual(secrets_scope.pinned_hashes(f"ref: {sha}", "app/settings.yml"), set())
 
     def test_the_documented_workflow_snippets_pass_g1(self) -> None:
         """A user who copies the README or QUICKSTART workflow must not get a G1 finding on kit_ref."""

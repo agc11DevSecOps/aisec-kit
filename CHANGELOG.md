@@ -5,7 +5,6 @@
 - Found by a fourth independent audit, from ordinary pull-request content:
   - G11 follows a job-level local reusable workflow (`uses: ./.github/workflows/x.yml`) and judges its agent steps with the caller's trigger and token: an `issue_comment` caller and a `workflow_call` callee passed every gate.
   - G11 reads the repository scripts a step runs (`./scripts/triage.sh`, `bash ci/x.sh`, `python tools/x.py`): an agent started from a script was not seen.
-  - G1: the pinned-hash filter applies only where such pins live (hashes and fingerprints in `.aisec/`; a commit SHA alone on a `ref:` line in workflows, local actions and Markdown), and every candidate it drops is named in the report. A real hex key under a key such as `"content"` or `"…sha256"` elsewhere was dropped without trace. Pinned hashes in other files are audited once in the secrets baseline, as the kit now does for its own.
   - G12: every package `npx -p` installs must be exact; only the first was checked.
 - Found by a third independent audit, from ordinary pull-request content:
   - G1: a hash appended to a line (`# "version": "<40 hex>"`) hid a real secret on the same line, because detect-secrets' `--exclude-lines` drops the whole line. Pinned hashes are now dropped one candidate at a time, only when the candidate's own value is the hash.

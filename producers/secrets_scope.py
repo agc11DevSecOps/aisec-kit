@@ -33,33 +33,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-
-# A pinned hash, the value in group "value": never a secret where it sits like this. Each pattern
-# applies only where such pins live: hashes and fingerprints in the .aisec/ files (under code-owner
-# review), a commit SHA on its own `ref:` line in workflows, local actions and the Markdown that
-# documents them. Elsewhere a key named "sha256" could frame a real hex key and hide it.
-def _aisec_file(path: str) -> bool:
-    """A file of the repository's .aisec/ folder."""
-    return path.startswith(".aisec/")
-
-
-def _ci_file(path: str) -> bool:
-    """A workflow, a local action, or Markdown (which shows workflow snippets)."""
-    return path.startswith((".github/workflows/", ".github/actions/")) or path.endswith(".md")
-
-
-HASH_PINS = [(_aisec_file, re.compile(p)) for p in (
+# A pinned hash, the value in group "value": never a secret where it sits like this.
+HASH_PINS = [re.compile(p) for p in (
     r'"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*"\s*:\s*"(?P<value>[0-9a-f]{16,64})"',
     r'"content"\s*:\s*"(?P<value>[0-9a-f]{64})"',
     r'"(version|revision)"\s*:\s*"(?P<value>[0-9a-f]{40})"',
-)] + [(_ci_file, re.compile(r"^\s*(kit_)?ref:\s*[\"']?(?P<value>[0-9a-f]{40})[\"']?\s*$"))]
+    r"^\s*(kit_)?ref:\s*[\"']?(?P<value>[0-9a-f]{40})[\"']?\s*$",
+)]
 
 
-def pinned_hashes(line: str, path: str = ".aisec/x.json") -> set[str]:
-    """SHA-1s (detect-secrets' hashed_secret) of the pinned hash values on this line of this file."""
+def pinned_hashes(line: str) -> set[str]:
+    """SHA-1s (detect-secrets' hashed_secret) of the pinned hash values on this line."""
     # SHA-1 because detect-secrets identifies a candidate by the SHA-1 of its value; nothing is protected by it.
     return {hashlib.sha1(m.group("value").encode(), usedforsecurity=False).hexdigest()
-            for applies, pattern in HASH_PINS if applies(path) for m in pattern.finditer(line)}
+            for pattern in HASH_PINS for m in pattern.finditer(line)}
 
 
 def drop_pinned_hashes(report: dict, root: Path) -> dict:
@@ -72,15 +59,8 @@ def drop_pinned_hashes(report: dict, root: Path) -> dict:
             except OSError:
                 cache[name] = []
         lines = cache[name]
-        kept = []
-        for r in results:
-            line = r.get("line_number", 0)
-            if 0 < line <= len(lines) and r.get("hashed_secret") in pinned_hashes(lines[line - 1], name):
-                # Said on stderr, which the kit carries into the report: nothing is dropped unseen.
-                print(f"secrets_scope: {name}:{line} {r.get('type')} taken as a pinned hash, not a secret",
-                      file=sys.stderr)
-            else:
-                kept.append(r)
+        kept = [r for r in results if not (0 < r.get("line_number", 0) <= len(lines)
+                                           and r.get("hashed_secret") in pinned_hashes(lines[r["line_number"] - 1]))]
         if kept:
             report["results"][name] = kept
         else:

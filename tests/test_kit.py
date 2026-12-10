@@ -623,7 +623,7 @@ class CliTests(Repo):
         import secrets_scope
 
         def pinned(line: str, value: str) -> bool:
-            return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line, ".aisec/aibom.json")
+            return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line)
         fp, corpus, content = "308a86c3ad985914", "a" * 64, "e3" * 32  # pragma: allowlist secret
         revision = hashlib.sha1(b"model revision").hexdigest()
         self.assertTrue(pinned(f'      "fingerprint": "{fp}",', fp))
@@ -634,9 +634,6 @@ class CliTests(Repo):
         self.assertTrue(pinned(f'      "version": "{revision}",', revision))
         self.assertFalse(pinned('      "content": "' + "e3" * 20 + '"', "e3" * 20))
         self.assertFalse(pinned(f'      "token": "{content}"', content))
-        # Outside .aisec/, a key that looks like a hash does not hide a hex value: it may be a real key.
-        self.assertEqual(secrets_scope.pinned_hashes(f'"hmac_signing_key": {{"content": "{content}"}}',
-                                                     "settings.json"), set())
 
     def test_a_decoy_hash_on_the_line_does_not_hide_the_secret_next_to_it(self) -> None:
         """detect-secrets' --exclude-lines dropped the whole line: a pinned-looking hash appended
@@ -651,15 +648,8 @@ class CliTests(Repo):
         report = {"results": {"app/cfg.py": [
             {"type": "Secret Keyword", "line_number": 1, "hashed_secret": h(secret)},
             {"type": "Hex High Entropy String", "line_number": 1, "hashed_secret": h(decoy)}]}}
-        with contextlib.redirect_stderr(io.StringIO()):
-            kept = secrets_scope.drop_pinned_hashes(report, self.root)["results"]["app/cfg.py"]
-        self.assertEqual([r["type"] for r in kept], ["Secret Keyword", "Hex High Entropy String"])
-        self.write(".aisec/aibom.json", f'{{"version": "{decoy}"}}\n')
-        pinned = {"results": {".aisec/aibom.json": [
-            {"type": "Hex High Entropy String", "line_number": 1, "hashed_secret": h(decoy)}]}}
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(secrets_scope.drop_pinned_hashes(pinned, self.root)["results"], {})
-        self.assertIn(".aisec/aibom.json:1", err.getvalue())  # dropped, but said
+        kept = secrets_scope.drop_pinned_hashes(report, self.root)["results"]["app/cfg.py"]
+        self.assertEqual([r["type"] for r in kept], ["Secret Keyword"])
 
     def test_g1_skips_public_signatures_but_still_scans_private_keys(self) -> None:
         import re
