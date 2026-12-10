@@ -189,6 +189,14 @@ class AdapterTests(GateTestCase):
         result = self.run_gate(gate(adapter="artifact_manifest"))
         self.assertEqual({i["rule"] for i in result.issues}, {"manifest:hash-drift", "manifest:unreviewed"})
 
+    def test_a_reviewed_artifact_that_does_not_exist_is_a_finding(self) -> None:
+        """Two missing hashes are equal: G7 must not read a misspelt or deleted prompt as pinned."""
+        self.ws.write("ev.json", {"artifacts": [
+            {"path": "prompts/typo.txt", "sha256": None, "actual_sha256": None, "reviewed": True}]})
+        result = self.run_gate(gate(adapter="artifact_manifest"))
+        self.assertEqual([i["rule"] for i in result.issues], ["manifest:missing-file"])
+        self.assertEqual(result.status, "fail")
+
     def test_modelscan_unsafe_operator_and_scan_errors_fail(self) -> None:
         self.ws.write("ev.json", {"summary": {"total_issues": 1}, "issues": [
             {"description": "Use of unsafe operator 'system' from module 'posix'", "operator": "system",
@@ -273,6 +281,20 @@ class ExceptionTests(GateTestCase):
         result = self.run_gate(gate(), [self._exception(fp, "2026-12-31")])
         self.assertEqual(result.status, "pass")
         self.assertEqual(len(result.suppressed), 1)
+        # The report says why, who and until when, as the README promises.
+        self.assertEqual({k: result.suppressed[0][k] for k in ("reason", "owner", "approved_by", "expires")},
+                         {"reason": "compensating control", "owner": "dev", "approved_by": "sec",
+                          "expires": "2026-12-31"})
+        markdown = ge.render_markdown([result], "test")
+        self.assertIn(f"suppressed `{fp}`", markdown)
+        self.assertIn("compensating control (owner dev, approved by sec, until 2026-12-31)", markdown)
+
+    def test_an_advisory_failure_says_it_does_not_block(self) -> None:
+        self.ws.write("ev.json", {"results": [{"test_id": "B602", "issue_severity": "HIGH",
+                                               "filename": "app.py", "line_number": 3}]})
+        result = self.run_gate(gate(mode="advisory"))
+        self.assertFalse(result.blocks)
+        self.assertIn("| FAIL (advisory, does not block) |", ge.render_markdown([result], "test"))
 
     def test_expired_exception_does_not_suppress(self) -> None:
         fp = self._fingerprint()
@@ -297,6 +319,12 @@ class ExceptionTests(GateTestCase):
         self.ws.write("exc.json", {"single_maintainer": True, "exceptions": [self._self(approved_on="2026-11-17")]})
         entries = ge.load_exceptions(self.ws.root / "exc.json")
         self.assertTrue(entries[0]["self_approved"])
+
+    def test_a_future_approval_date_cannot_stretch_a_self_approval(self) -> None:
+        self.ws.write("exc.json", {"single_maintainer": True,
+                                   "exceptions": [self._self(approved_on="2027-06-01", expires="2027-06-30")]})
+        with self.assertRaisesRegex(ge.PolicyError, "in the future"):
+            ge.load_exceptions(self.ws.root / "exc.json", dt.date(2026, 12, 7))
 
     def test_single_maintainer_still_limits_self_approval(self) -> None:
         for bad in (self._self(), self._self(approved_on="2026-11-17", expires="2027-01-01")):

@@ -158,7 +158,8 @@ jobs:
     uses: agc11DevSecOps/aisec-kit/.github/workflows/aisec-kit.yml@10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # v1.0.0
     with:
       kit_repository: "agc11DevSecOps/aisec-kit"
-      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # the same SHA as in uses:
+      # kit_ref: the same commit SHA as in uses:, alone on its line (G1 accepts a pinned SHA only there)
+      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e
       requirements: "requirements.txt"
 ```
 

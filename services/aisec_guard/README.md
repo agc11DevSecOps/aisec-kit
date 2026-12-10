@@ -2,7 +2,8 @@
 
 MCP tool-call policy server for [agentgateway](https://agentgateway.dev) (ExtMcp, gRPC).
 agentgateway sends every `tools/call` result here before the agent sees it; aisec-guard
-checks every text the agent would read with the fase 9 guards and removes only the lines
+checks every text the agent would read with the kit's guards (guards/screen.py: the encoding
+guard, then the intent guard) and removes only the lines
 that carry an instruction. The result stays a valid MCP result (strings in
 `structuredContent` stay strings), so clients that validate output schemas keep working.
 

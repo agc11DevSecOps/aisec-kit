@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """aisec - portable security pipeline for LLM and agent workflows.
 
-One CLI runs the same stages on a laptop, GitHub Actions, GitLab CI or Jenkins:
+One CLI runs the same stages on a laptop and in GitHub Actions (GitLab CI and Jenkins: planned for 1.1):
 
     aisec.py plan --stage pr                 show what would run
     aisec.py run  --stage pr                 produce evidence, then evaluate the gates
@@ -100,6 +100,17 @@ def use_own_bin_dir() -> None:
     own = str(Path(sys.executable).parent)
     if os.environ.get("PATH", "").split(os.pathsep)[:1] != [own]:
         os.environ["PATH"] = own + os.pathsep + os.environ.get("PATH", "")
+    # The model tools (own-models) live in a sibling environment, as in CI: their lock pins versions
+    # (rich) that differ from the tools lock, so sharing one environment would break both.
+    models = models_bin_dir()
+    if models.is_dir() and str(models) not in os.environ["PATH"].split(os.pathsep):
+        os.environ["PATH"] = os.environ["PATH"] + os.pathsep + str(models)
+
+
+def models_bin_dir() -> Path:
+    """bin/ of the model-tools environment bootstrap builds next to the tool environment (<venv>-models)."""
+    venv = Path(sys.executable).parent.parent
+    return venv.with_name(venv.name + "-models") / "bin"
 
 
 def doctor(steps: list[dict], variables: dict[str, str], required: frozenset[str] = frozenset()
@@ -107,8 +118,8 @@ def doctor(steps: list[dict], variables: dict[str, str], required: frozenset[str
     """Return (check, status, fix) rows; status is "ok", "missing" or "skip".
 
     `required` holds the evidence paths of the enforcing gates that apply to the declared
-    profiles: a step that feeds one of them and lacks a variable is missing, not skipped,
-    because the run would block on that gate.
+    profiles: a step that feeds one of them and cannot run (a variable or a file missing) is
+    missing, not skipped, because the run would block on that gate.
     """
     rows = []
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -126,14 +137,13 @@ def doctor(steps: list[dict], variables: dict[str, str], required: frozenset[str
     seen = set()
     for step in steps:
         if step["_skip"]:
-            needed = [v for v in step.get("requires_vars", []) if not variables.get(v)]
-            if needed and substitute(step.get("evidence", ""), variables) in required:
-                fix = (f"set {', '.join(needed)} in .aisec/vars.json (or --var): an enforcing gate "
-                       "of the declared profiles needs this step, and the run would block without it")
-                rows.append((f"{step['id']}: {step['_skip']}", "missing", fix))
+            if substitute(step.get("evidence", ""), variables) in required:
+                rows.append((f"{step['id']}: {step['_skip']}", "missing", _skip_fix(step, variables)))
             else:
                 rows.append((f"{step['id']}: not applicable here ({step['_skip']})", "skip", ""))
             continue
+        for module in step.get("requires_imports", []):
+            rows.append(_import_row(substitute(step["argv"][0], variables), module))
         first = substitute(step["argv"][0], variables)
         tools = ([] if first == sys.executable or first.startswith("{") else [first]) + step.get("requires_tools", [])
         for tool in tools:
@@ -142,6 +152,42 @@ def doctor(steps: list[dict], variables: dict[str, str], required: frozenset[str
             seen.add(tool)
             rows.append(_tool_row(tool))
     return rows
+
+
+def _input_rows(steps: list[dict], variables: dict[str, str], required: frozenset[str], root: Path
+                ) -> list[tuple[str, str, str]]:
+    """Files in .aisec/ that an enforcing gate reads directly (G10's agents.manifest.json): missing ones
+    would block the run, so the doctor names them."""
+    produced = {substitute(step.get("evidence", ""), variables) for step in steps}
+    rows = []
+    for path in sorted(p for p in required if p.startswith(".aisec/") and p not in produced):
+        if not (root / path).is_file():
+            fix = (f"create {path} (example in {KIT}/examples/dot-aisec): an enforcing gate of the "
+                   "declared profiles reads it, and the run would block without it")
+            rows.append((f"{path}: not found", "missing", fix))
+    return rows
+
+
+def _skip_fix(step: dict, variables: dict[str, str]) -> str:
+    """How to make a step that an enforcing gate needs runnable: set its variables or create its file."""
+    needed = [v for v in step.get("requires_vars", []) if not variables.get(v)]
+    why = "an enforcing gate of the declared profiles needs this step, and the run would block without it"
+    if needed:
+        return f"set {', '.join(needed)} in .aisec/vars.json (or --var): {why}"
+    return f"create {step['applies_if_exists']} (examples in {KIT}/examples/dot-aisec): {why}"
+
+
+def _import_row(python: str, module: str) -> tuple[str, str, str]:
+    """Doctor row: can this interpreter import the module a step needs (AgentDojo for G9)?"""
+    found = shutil.which(python) or python
+    done = subprocess.run([found, "-c", f"import {module}"], capture_output=True, check=False) \
+        if Path(found).exists() else None
+    if done is not None and done.returncode == 0:
+        return (f"{module} importable by {found}", "ok", "")
+    fix = (f"python3.12 -m venv ~/.venvs/aisec-agent && ~/.venvs/aisec-agent/bin/pip install --require-hashes "
+           f"-r {KIT}/requirements-agent-eval-lock.txt, then set agent_python to ~/.venvs/aisec-agent/bin/python "
+           "in .aisec/vars.json")
+    return (f"{module} importable by {python}", "missing", fix)
 
 
 def environment_row(lock: Path) -> tuple[str, str, str]:
@@ -166,7 +212,7 @@ def environment_row(lock: Path) -> tuple[str, str, str]:
     if not wrong:
         return (name, "ok", "")
     return (f"{name}: {len(wrong)} differ: {', '.join(wrong[:3])}{' ...' if len(wrong) > 3 else ''}", "missing",
-            f"pip install --require-hashes -r {lock.name} (or rerun python3.12 tools/bootstrap.py)")
+            f"{sys.executable} -m pip install --require-hashes -r {lock} (or rerun python3.12 {KIT}/tools/bootstrap.py)")
 
 
 def _tool_row(tool: str) -> tuple[str, str, str]:
@@ -174,11 +220,14 @@ def _tool_row(tool: str) -> tuple[str, str, str]:
     found = shutil.which(tool)
     if found:
         return (f"{tool} ({found})", "ok", "")
+    # Fixes name absolute paths: they work from any folder, not only from the kit's.
     if tool in BINARY_TOOLS:
-        return (tool, "missing", f"python3 tools/install_binary.py {tool} --dest <venv>/bin")
+        return (tool, "missing", f"{sys.executable} {KIT}/tools/install_binary.py {tool} --dest {Path(sys.executable).parent}")
     if tool in ("modelscan", "model_signing"):
-        return (tool, "missing", "pip install --require-hashes -r requirements-model-tools-lock.txt")
-    return (tool, "missing", "pip install --require-hashes -r requirements-tools-lock.txt")
+        fix = (f"python3.12 {KIT}/tools/bootstrap.py --profiles own-models "
+               f"(the model tools get their own environment, {models_bin_dir().parent})")
+        return (tool, "missing", fix)
+    return (tool, "missing", f"{sys.executable} -m pip install --require-hashes -r {KIT}/requirements-tools-lock.txt")
 
 
 def select_steps(config: dict, stage: str, profiles: set[str], root: Path, variables: dict[str, str]) -> list[dict]:
@@ -318,7 +367,8 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     evidence behind, so the gate fails closed instead of reading an empty report as clean.
     Statuses: skipped, tool_missing, timeout, failed_to_start, tool_error, ran.
     """
-    record = {"id": step["id"], "tool": step.get("tool", step["argv"][0]), "evidence": step["evidence"]}
+    record = {"id": step["id"], "tool": substitute(step.get("tool", step["argv"][0]), variables),
+              "evidence": step["evidence"]}
     if step["_skip"]:
         return {**record, "status": "skipped", "detail": step["_skip"]}
     argv = [substitute(a, variables) for a in step["argv"]]
@@ -347,7 +397,16 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     if step.get("capture_stdout"):
         evidence.write_text(completed.stdout, encoding="utf-8")
     version_argv = [substitute(a, variables) for a in step["version_argv"]] if step.get("version_argv") else None
-    return _ran_record(record, completed, evidence, started, tool_version(version_argv, env))
+    record = _ran_record(record, completed, evidence, started, tool_version(version_argv, env))
+    notes = producer_notes(argv, completed.stderr)
+    return {**record, "notes": notes} if notes else record
+
+
+def producer_notes(argv: list[str], stderr: str) -> list[str]:
+    """The kit's own producers say what they decided on stderr ("secrets_scope: cannot find the merge
+    base ... scanning the whole repository"): those lines, and only those, belong in the output and report."""
+    stems = {Path(a).stem for a in argv if "/producers/" in a and a.endswith(".py")}
+    return [line for line in stderr.splitlines() if line.split(":", 1)[0] in stems]
 
 
 def _ran_record(record: dict, completed: subprocess.CompletedProcess, evidence: Path, started: float,
@@ -370,12 +429,16 @@ def _parser() -> argparse.ArgumentParser:
     """The command line: plan, run, evaluate or doctor, for one stage of one repository."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"aisec-kit {VERSION}")
-    parser.add_argument("command", choices=["plan", "run", "evaluate", "doctor"])
+    parser.add_argument("command", choices=["plan", "run", "evaluate", "doctor"],
+                        help="plan: list the steps; run: produce evidence, then judge it; evaluate: judge the "
+                             "evidence already in reports/aisec without running anything; doctor: check the tools")
     parser.add_argument("--stage", choices=STAGES, help="required except for doctor (default pr)")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository under test")
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--policy", type=Path)
-    parser.add_argument("--exceptions", type=Path)
+    parser.add_argument("--config", type=Path, help="default: .aisec/aisec.config.json, else the kit's")
+    parser.add_argument("--policy", type=Path,
+                        help="default: .aisec/policy.json, checked against the kit's policy (a dropped or relaxed "
+                             "kit gate blocks), else the kit's. A policy given here is taken as it is, unchecked")
+    parser.add_argument("--exceptions", type=Path, help="default: .aisec/exceptions.json")
     parser.add_argument("--profiles", help="comma-separated: llm-app,mcp-agent,coding-agent,own-models")
     parser.add_argument("--var", action="append", default=[], metavar="KEY=VALUE", help="override a config variable")
     parser.add_argument("--summary", type=Path, help="append the Markdown summary here")
@@ -394,7 +457,10 @@ def _variables(config: dict, root: Path, local: Path, overrides: list[str]) -> d
                  "evidence_dir": config.get("evidence_dir", "reports/aisec")}
     overlay = local / "vars.json"  # per-repository variables without copying the whole config
     if overlay.is_file():
-        variables.update({k: str(v) for k, v in json.loads(overlay.read_text(encoding="utf-8")).items()})
+        overlay_vars = json.loads(overlay.read_text(encoding="utf-8"))
+        if not isinstance(overlay_vars, dict):
+            raise ConfigError(".aisec/vars.json needs an object: {\"name\": \"value\", ...}")
+        variables.update({k: str(v) for k, v in overlay_vars.items()})
     for item in overrides:
         key, sep, value = item.partition("=")
         if not sep:
@@ -409,28 +475,33 @@ def _profiles(option: str | None, local: Path, config: dict) -> set[str]:
     No profile declared means only the universal gates run; profile gates are opt-in.
     """
     if option:
-        return {p.strip() for p in option.split(",") if p.strip()}
-    if (local / "profiles.json").is_file():
-        declared = json.loads((local / "profiles.json").read_text(encoding="utf-8")).get("profiles")
+        declared, source = [p.strip() for p in option.split(",") if p.strip()], "--profiles"
+    elif (local / "profiles.json").is_file():
+        data = json.loads((local / "profiles.json").read_text(encoding="utf-8"))
+        declared, source = (data.get("profiles") if isinstance(data, dict) else None), ".aisec/profiles.json"
         if not isinstance(declared, list) or not all(isinstance(p, str) for p in declared):
             raise ConfigError(".aisec/profiles.json needs {\"profiles\": [\"llm-app\", ...]}")
-        unknown = set(declared) - KNOWN_PROFILES
-        if unknown:
-            raise ConfigError(f".aisec/profiles.json: unknown profiles {sorted(unknown)}")
-        return set(declared)
-    return set(config.get("profiles") or [])
+    else:
+        return set(config.get("profiles") or [])
+    # A misspelt profile would silently drop every gate of the profile meant: refuse it instead.
+    unknown = set(declared) - KNOWN_PROFILES
+    if unknown:
+        raise ConfigError(f"{source}: unknown profiles {sorted(unknown)}; known: {sorted(KNOWN_PROFILES)}")
+    return set(declared)
 
 
 def required_evidence(policy: dict, stage: str, profiles: set[str]) -> frozenset[str]:
     """Evidence paths of the enforcing gates of this stage that apply to the declared profiles."""
+    # A gate with applies_if_exists is N/A when its file is absent, so its step may be skipped.
     return frozenset(g["evidence"] for g in policy["gates"] if g.get("mode") == "enforce"
-                     and g["stage"] == stage and (not g.get("profiles") or set(g["profiles"]) & profiles))
+                     and g["stage"] == stage and not g.get("applies_if_exists")
+                     and (not g.get("profiles") or set(g["profiles"]) & profiles))
 
 
 def _print_doctor(steps: list[dict], variables: dict[str, str], stage: str,
-                  required: frozenset[str] = frozenset()) -> int:
+                  required: frozenset[str] = frozenset(), root: Path | None = None) -> int:
     """`doctor`: one line per check with its fix; 1 when something the stage needs is missing."""
-    rows = doctor(steps, variables, required)
+    rows = doctor(steps, variables, required) + (_input_rows(steps, variables, required, root) if root else [])
     for check, status, fix in rows:
         print(f"[{status:<7}] {check}" + (f"\n          fix: {fix}" if fix else ""))
     bad = [r for r in rows if r[1] == "missing"]
@@ -443,7 +514,7 @@ def _print_plan(steps: list[dict], variables: dict[str, str]) -> int:
     """`plan`: each step, whether it would run, and its command line."""
     for step in steps:
         state = f"skip ({step['_skip']})" if step["_skip"] else "run"
-        print(f"{step['id']:<24} {state:<34} {' '.join(substitute(a, variables) for a in step['argv'])[:110]}")
+        print(f"{step['id']:<24} {state:<34} {' '.join(substitute(a, variables) for a in step['argv'])}")
     return 0
 
 
@@ -465,6 +536,8 @@ def _run_steps(steps: list[dict], root: Path, variables: dict[str, str], fail_fa
         records.append(record)
         print(f"[{record['status']:<12}] {record['id']}"
               + (f" - {record['detail']}" if record.get("detail") else ""), file=sys.stderr)
+        for note in record.get("notes", []):
+            print(f"{'':15}{note}", file=sys.stderr)
         if fail_fast and not step["_skip"]:
             blocking = blocking_gates_of(step, *gate_args, variables)
             if blocking:
@@ -488,32 +561,48 @@ def _gate_results(policy: dict, explicit_policy: bool, policy_path: Path, root: 
     return results + gate_engine.accepted_risks(policy, kit_policy, stage, profiles, today)
 
 
+def _root_is_a_directory(root: Path) -> bool:
+    """A --root that does not exist is a configuration error (exit 2), not a run that creates it."""
+    if root.resolve().is_dir():
+        return True
+    print(f"aisec configuration error: --root {root} is not a directory", file=sys.stderr)
+    return False
+
+
 def _repository_file_or(own: Path, kit_default: Path) -> Path:
     """The repository's own copy in .aisec/ when it has one, otherwise the kit's file."""
     return own if own.is_file() else kit_default
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Command line entry point: 0 when no enforced gate blocks, 1 when one does, 2 on a configuration error."""
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """The parsed command line; --stage is required except for doctor, which defaults to pr."""
     parser = _parser()
     args = parser.parse_args(argv)
     if args.stage is None:
         if args.command != "doctor":
             parser.error("--stage is required")
         args.stage = "pr"
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line entry point: 0 when no enforced gate blocks, 1 when one does, 2 on a configuration error."""
+    args = _parse_args(argv)
     use_own_bin_dir()
 
     root = args.root.resolve()
+    if not _root_is_a_directory(args.root):
+        return 2
     local = root / ".aisec"
     config_path = args.config or _repository_file_or(local / "aisec.config.json", DEFAULT_CONFIG)
     policy_path = args.policy or _repository_file_or(local / "policy.json", DEFAULT_POLICY)
     try:
         config = load_config(config_path)
         policy = gate_engine.load_policy(policy_path)
-        exceptions = gate_engine.load_exceptions(args.exceptions or local / "exceptions.json")
+        today = dt.date.fromisoformat(args.today) if args.today else gate_engine.utc_today()
+        exceptions = gate_engine.load_exceptions(args.exceptions or local / "exceptions.json", today)
         variables = _variables(config, root, local, args.var)
         profiles = _profiles(args.profiles, local, config)
-        today = dt.date.fromisoformat(args.today) if args.today else gate_engine.utc_today()
         steps = select_steps(config, args.stage, profiles, root, variables)
         for step in steps:
             _timeout_seconds(step, variables)  # a bad limit is a config error before anything runs
@@ -522,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.command == "doctor":
-        return _print_doctor(steps, variables, args.stage, required_evidence(policy, args.stage, profiles))
+        return _print_doctor(steps, variables, args.stage, required_evidence(policy, args.stage, profiles), root)
     if args.command == "plan":
         return _print_plan(steps, variables)
 
