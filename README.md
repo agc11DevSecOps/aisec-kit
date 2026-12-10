@@ -97,9 +97,11 @@ Copy only the files your profiles use: each example file turns on what it descri
 
 What each profile asks of you: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). `python ~/aisec-kit/aisec.py doctor --root . --stage evaluation` names any file or variable a declared profile still needs, such as the endpoint G8 tests, before a run blocks on it.
 
-Python projects: G3 needs a lockfile (`requirements*.txt` with pinned versions and hashes, `poetry.lock`, `uv.lock`...). A `pyproject.toml` or an unpinned requirements file alone is reported as `osv:unlocked-manifest` and blocks, because unpinned dependencies cannot be checked. Commit a lockfile, or exclude test fixtures with the `osv_exclude` variable (comma-separated globs) in `.aisec/vars.json`.
+Python projects: G3 needs a lockfile (`requirements*.txt` or `requirements/*.txt` with pinned versions, `poetry.lock`, `uv.lock`...). A `pyproject.toml`, a `setup.py` with `install_requires` or an unpinned requirements file alone is reported as `osv:unlocked-manifest` and blocks, because unpinned dependencies cannot be checked. So are `pom.xml` and a conda `environment.yml`, which have no lockfile OSV-Scanner can read offline. Commit a lockfile, or exclude test fixtures with the `osv_exclude` variable (comma-separated globs) in `.aisec/vars.json`.
 
 **3. Make it required.** In the repository settings, protect `main` and require the check `aisec / AI security gates`. From then on a red gate blocks the merge.
+
+**4. Protect what the gates read.** The kit judges a pull request with the `.aisec/` files, the secrets baseline and the Opengrep ignore file *of that pull request*: whoever can change them unreviewed can change the verdict (relax a threshold, add an exception, pin a changed prompt, regenerate the baseline). Make a second person review those files: copy [examples/CODEOWNERS](examples/CODEOWNERS) to `.github/CODEOWNERS`, put your security owners in it, and turn on "Require review from Code Owners" for `main`. The kit cannot enforce this from inside the run; 1.1 will read `.aisec/` from the base branch on pull requests.
 
 The first run on an existing repository usually has findings to triage (fix, exclude a test folder, or record an expiring exception) and secrets already in history to record as known debt: [docs/QUICKSTART.md](docs/QUICKSTART.md) walks through it, together with the weekly full scan, the evaluation runner and troubleshooting.
 
@@ -286,7 +288,7 @@ Exit codes: `0` every blocking gate passed, `1` a blocking gate failed, `2` inva
 
 ## What is verified, and the limits
 
-A passing gate means the stated evidence met this policy for this revision. It does not mean the system is secure. `agent_ci_guard` and `mcp_guard` are pattern-based reviews of configuration: they find known dangerous combinations, not every unsafe design. The regression corpus is small and synthetic; it catches regressions, it is not a red-team campaign.
+A passing gate means the stated evidence met this policy for this revision. It does not mean the system is secure. The verdict is only as trustworthy as the review of `.aisec/` and of the inline suppressions the scanners honour (`# nosec`, `nosemgrep`, `pragma: allowlist secret`): protect them as in step 4 of the quick start. `agent_ci_guard` and `mcp_guard` are pattern-based reviews of configuration: they find known dangerous combinations, not every unsafe design. The regression corpus is small and synthetic; it catches regressions, it is not a red-team campaign.
 
 <details>
 <summary>Verified and not yet verified, in detail</summary>

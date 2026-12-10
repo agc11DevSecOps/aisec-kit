@@ -2,6 +2,21 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Fail-open paths closed (second independent audit, attacking the kit from a pull request):
+  - A step that is skipped (a variable not set, no file it applies to) removes whatever sits at its evidence path. A report committed to the repository, or left by an earlier run, was judged as if this run had produced it.
+  - `.aisec/vars.json` cannot set the built-in variables (`evidence_dir`, `kit`, `python`, `root`, `today`): pointing `evidence_dir` at committed fake reports let a pull request choose its verdict. An operator can still pass `--var`.
+  - `--profiles " "` (or `","`) is a configuration error; it declared no profile and switched every profile gate off.
+  - Self-approval compares names without case, spaces or a leading `@`: "alice" approving "Alice" was taken as a second person.
+  - A self-approved `disabled_gates` entry needs `approved_on` and lasts at most 30 days, like a self-approved exception; it had no limit.
+  - `--exceptions` naming a file that does not exist is a configuration error, not a run with no exceptions.
+  - G3: `osv_exclude` patterns that match every file (`*`, `**/*`) are refused.
+- Detection gaps closed:
+  - G11 finds agents started through a package runner (`npx @anthropic-ai/claude-code`, `pnpm dlx @google/gemini-cli`, `uvx --from aider-chat`), the way their own docs show them in CI.
+  - G12 and G15 read Gemini CLI and Qwen Code (`.gemini/settings.json`, `.qwen/settings.json`) and Cline (`cline_mcp_settings.json`) configs; judge the launcher behind `cmd /c`, `bash -c` and `env`; take `serverUrl` and `httpUrl` as the endpoint; and flag credentials written into a server's arguments.
+  - G3 reads requirements files in a `requirements/` folder and `setup.py`/`setup.cfg` with `install_requires`, and reports `pom.xml`, Gradle builds without `gradle.lockfile` and conda `environment.yml` as manifests it cannot audit offline, instead of passing them.
+- The release-stage review freshness (G14) uses `--today` like every other date check.
+- The doctor names `.aisec/mcp-gateway.json` when the mcp-agent profile needs it for G15.
+- README and QUICKSTART: protect what the gates read. A pull request is judged with its own `.aisec/`, secrets baseline and scanner ignore files, so they need a second reviewer: `examples/CODEOWNERS` and "Require review from Code Owners". Inline suppressions (`# nosec`, `nosemgrep`, `pragma: allowlist secret`) are named as part of that review. Reading `.aisec/` from the base branch is planned for 1.1.
 - Documentation, from the same audit: the quick start copies only the example files a profile uses (each turns on what it describes) and shows the G7 entry format; G3 needs a lockfile for Python projects, and how to exclude fixtures; the evaluation counts 15 attacks and 6 ordinary questions, not 21 attacks; an app endpoint needs the G8 canary in its staging system prompt; the classifier fingerprint is opt-in and how to record it; how to sign a model, build its AIBOM and pin the signer for G6 (the example admission policy now uses the key-based signer the kit verifies); the G13 findings format; the release stage runs in the client's release job for now; the workflow snippets can start the evaluation by hand; offline OSV in troubleshooting; complete aisec-guard demo steps.
 - Fail-open paths closed (found by an independent end-to-end audit):
   - G8 refuses the kit's offline `mock:` targets as evidence (`oracle:mock-target`, CRITICAL).

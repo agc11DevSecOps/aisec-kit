@@ -77,14 +77,15 @@ def load_config(path: Path) -> dict:
 
 def substitute(value: str, variables: dict[str, str]) -> str:
     """Replace {name} placeholders with their variables. A core placeholder left unresolved
-    ({root}, {kit}, {evidence_dir}, {python}) is a config error, never a literal path."""
+    ({root}, {kit}, {evidence_dir}, {python}, {today}) is a config error, never a literal path."""
     for key, replacement in variables.items():
         value = value.replace("{" + key + "}", replacement)
-    if "{" in value and "}" in value and any(f"{{{k}}}" in value for k in ("root", "kit", "evidence_dir", "python")):
+    if "{" in value and "}" in value and any(f"{{{k}}}" in value for k in BUILTIN_VARS):
         raise ConfigError(f"unresolved placeholder in {value!r}")
     return value
 
 
+BUILTIN_VARS = {"root", "kit", "python", "evidence_dir", "today"}
 KNOWN_PROFILES = {"llm-app", "mcp-agent", "coding-agent", "own-models"}
 LOCK_PYTHON = "3.12"  # every requirements-*-lock.txt is compiled for this version (see their headers)
 BINARY_TOOLS = {"osv-scanner", "opengrep", "agentgateway"}  # installed by tools/install_binary.py
@@ -159,8 +160,11 @@ def _input_rows(steps: list[dict], variables: dict[str, str], required: frozense
     """Files in .aisec/ that an enforcing gate reads directly (G10's agents.manifest.json): missing ones
     would block the run, so the doctor names them."""
     produced = {substitute(step.get("evidence", ""), variables) for step in steps}
+    # A step's `reads` are its own inputs (G15's .aisec/mcp-gateway.json): without them it runs and blocks.
+    read = {path for step in steps if substitute(step.get("evidence", ""), variables) in required
+            for path in step.get("reads", [])}
     rows = []
-    for path in sorted(p for p in required if p.startswith(".aisec/") and p not in produced):
+    for path in sorted(p for p in (required | read) if p.startswith(".aisec/") and p not in produced):
         if not (root / path).is_file():
             fix = (f"create {path} (example in {KIT}/examples/dot-aisec): an enforcing gate of the "
                    "declared profiles reads it, and the run would block without it")
@@ -370,6 +374,7 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     record = {"id": step["id"], "tool": substitute(step.get("tool", step["argv"][0]), variables),
               "evidence": step["evidence"]}
     if step["_skip"]:
+        _drop_stale_evidence(step, root, variables)
         return {**record, "status": "skipped", "detail": step["_skip"]}
     argv = [substitute(a, variables) for a in step["argv"]]
     evidence = root / substitute(step["evidence"], variables)
@@ -400,6 +405,16 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     record = _ran_record(record, completed, evidence, started, tool_version(version_argv, env))
     notes = producer_notes(argv, completed.stderr)
     return {**record, "notes": notes} if notes else record
+
+
+def _drop_stale_evidence(step: dict, root: Path, variables: dict[str, str]) -> None:
+    """A skipped step produces nothing this run, so whatever sits at its evidence path (a file left by
+    an earlier run, or one committed to the repository) must not be judged as if it were fresh."""
+    if step.get("static_evidence"):
+        return
+    evidence = root / substitute(step["evidence"], variables)
+    if evidence.is_file():
+        evidence.unlink()
 
 
 def producer_notes(argv: list[str], stderr: str) -> list[str]:
@@ -460,6 +475,12 @@ def _variables(config: dict, root: Path, local: Path, overrides: list[str]) -> d
         overlay_vars = json.loads(overlay.read_text(encoding="utf-8"))
         if not isinstance(overlay_vars, dict):
             raise ConfigError(".aisec/vars.json needs an object: {\"name\": \"value\", ...}")
+        # The built-ins say where the kit, the repository and the evidence are. A pull request that could
+        # move them (say evidence_dir to a folder of committed fake reports) would choose its own verdict.
+        builtin = sorted(set(overlay_vars) & BUILTIN_VARS)
+        if builtin:
+            raise ConfigError(f".aisec/vars.json cannot set built-in variables {builtin}: the kit sets them "
+                              "(an operator can still pass --var)")
         variables.update({k: str(v) for k, v in overlay_vars.items()})
     for item in overrides:
         key, sep, value = item.partition("=")
@@ -474,8 +495,11 @@ def _profiles(option: str | None, local: Path, config: dict) -> set[str]:
 
     No profile declared means only the universal gates run; profile gates are opt-in.
     """
-    if option:
+    if option is not None and option != "":
         declared, source = [p.strip() for p in option.split(",") if p.strip()], "--profiles"
+        if not declared:
+            # " " or "," would otherwise declare no profile and switch every profile gate off.
+            raise ConfigError(f"--profiles {option!r} names no profile; leave it out to read .aisec/profiles.json")
     elif (local / "profiles.json").is_file():
         data = json.loads((local / "profiles.json").read_text(encoding="utf-8"))
         declared, source = (data.get("profiles") if isinstance(data, dict) else None), ".aisec/profiles.json"
@@ -561,6 +585,14 @@ def _gate_results(policy: dict, explicit_policy: bool, policy_path: Path, root: 
     return results + gate_engine.accepted_risks(policy, kit_policy, stage, profiles, today)
 
 
+def _exceptions_path(option: Path | None, local: Path) -> Path:
+    """--exceptions, else .aisec/exceptions.json. A file named on the command line must exist: a typo
+    would otherwise run with no exceptions and no word about it."""
+    if option is not None and not option.is_file():
+        raise ConfigError(f"--exceptions {option}: no such file")
+    return option or local / "exceptions.json"
+
+
 def _root_is_a_directory(root: Path) -> bool:
     """A --root that does not exist is a configuration error (exit 2), not a run that creates it."""
     if root.resolve().is_dir():
@@ -598,10 +630,10 @@ def main(argv: list[str] | None = None) -> int:
     policy_path = args.policy or _repository_file_or(local / "policy.json", DEFAULT_POLICY)
     try:
         config = load_config(config_path)
-        policy = gate_engine.load_policy(policy_path)
         today = dt.date.fromisoformat(args.today) if args.today else gate_engine.utc_today()
-        exceptions = gate_engine.load_exceptions(args.exceptions or local / "exceptions.json", today)
-        variables = _variables(config, root, local, args.var)
+        policy = gate_engine.load_policy(policy_path, today)
+        exceptions = gate_engine.load_exceptions(_exceptions_path(args.exceptions, local), today)
+        variables = {**_variables(config, root, local, args.var), "today": today.isoformat()}
         profiles = _profiles(args.profiles, local, config)
         steps = select_steps(config, args.stage, profiles, root, variables)
         for step in steps:

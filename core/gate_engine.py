@@ -647,7 +647,7 @@ def _check_gate(gate: dict) -> None:
         raise PolicyError(f"{gate['id']}: invalid fail_on_severity {threshold!r}")
 
 
-def _check_disabled_gate(entry: object, single_maintainer: bool) -> None:
+def _check_disabled_gate(entry: object, single_maintainer: bool, today: dt.date | None = None) -> None:
     """Turning a control off is a risk someone accepts, so it carries what an exception carries:
     who owns it, someone else who approved it, why, and until when. It shows in every report."""
     if not isinstance(entry, dict):
@@ -660,12 +660,28 @@ def _check_disabled_gate(entry: object, single_maintainer: bool) -> None:
         dt.date.fromisoformat(entry["expires"])
     except ValueError as error:
         raise PolicyError(f"disabled gate {entry['id']!r}: expires must be YYYY-MM-DD") from error
-    if entry["owner"] == entry["approved_by"] and not single_maintainer:
-        raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
-                          "(set \"single_maintainer\": true in a one-person repository)")
+    if same_person(entry["owner"], entry["approved_by"]):
+        if not single_maintainer:
+            raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
+                              "(set \"single_maintainer\": true in a one-person repository)")
+        # Self-accepted risk: the same 30-day limit as a self-approved exception, or G1 could be
+        # switched off until 2999 by one person.
+        _check_self_approval(entry, dt.date.fromisoformat(entry["expires"]), today or utc_today(), True,
+                             label=f"disabled gate {entry['id']!r}")
 
 
-def load_policy(path: Path) -> dict:
+def same_person(owner: str, approver: str) -> bool:
+    """Do two names denote the same person? "Alice", "alice " and "@alice" do: a raw string
+    comparison would let a change of case pass a self-approval off as a second person's."""
+    return _person_key(owner) == _person_key(approver)
+
+
+def _person_key(name: str) -> str:
+    """A name without case, surrounding spaces, repeated spaces or a leading @."""
+    return " ".join(name.strip().lstrip("@").casefold().split())
+
+
+def load_policy(path: Path, today: dt.date | None = None) -> dict:
     """Read a policy file and refuse anything malformed: the engine never runs on a policy it doubts.
 
     Checks the schema version, every gate (_check_gate), unique gate ids, and every disabled
@@ -690,7 +706,7 @@ def load_policy(path: Path) -> dict:
     if not isinstance(disabled, list):
         raise PolicyError("disabled_gates must be a list")
     for entry in disabled:
-        _check_disabled_gate(entry, policy.get("single_maintainer") is True)
+        _check_disabled_gate(entry, policy.get("single_maintainer") is True, today)
     clash = {d["id"] for d in disabled} & ids
     if clash:
         raise PolicyError(f"gates both defined and disabled: {sorted(clash)}")
@@ -790,27 +806,28 @@ def load_exceptions(path: Path | None, today: dt.date | None = None) -> list[dic
             expires = dt.date.fromisoformat(entry["expires"])
         except ValueError as error:
             raise PolicyError(f"exception {entry['fingerprint']}: invalid expires date") from error
-        if entry["owner"] == entry["approved_by"]:
+        if same_person(entry["owner"], entry["approved_by"]):
             _check_self_approval(entry, expires, today, single_maintainer)
             entry["self_approved"] = True
     return entries
 
 
-def _check_self_approval(entry: dict, expires: dt.date, today: dt.date, single_maintainer: bool) -> None:
-    """An owner approving their own exception: only with single_maintainer, with an approved_on that is
-    not in the future (it would stretch the limit), and for at most SELF_APPROVAL_MAX_DAYS."""
+def _check_self_approval(entry: dict, expires: dt.date, today: dt.date, single_maintainer: bool,
+                         label: str | None = None) -> None:
+    """An owner approving their own exception (or disabled gate): only with single_maintainer, with an
+    approved_on that is not in the future (it would stretch the limit), and for at most SELF_APPROVAL_MAX_DAYS."""
+    label = label or f"exception {entry['fingerprint']}"
     if not single_maintainer:
-        raise PolicyError(f"exception {entry['fingerprint']}: owner cannot approve their own exception "
+        raise PolicyError(f"{label}: owner cannot approve their own exception "
                           "(set \"single_maintainer\": true for a one-person repository)")
     try:
         approved_on = dt.date.fromisoformat(str(entry.get("approved_on")))
     except ValueError as error:
-        raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions need approved_on") from error
+        raise PolicyError(f"{label}: self-approval needs approved_on (YYYY-MM-DD)") from error
     if approved_on > today:
-        raise PolicyError(f"exception {entry['fingerprint']}: approved_on {approved_on} is in the future")
+        raise PolicyError(f"{label}: approved_on {approved_on} is in the future")
     if not 0 <= (expires - approved_on).days <= SELF_APPROVAL_MAX_DAYS:
-        raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions last at most "
-                          f"{SELF_APPROVAL_MAX_DAYS} days from approved_on")
+        raise PolicyError(f"{label}: self-approval lasts at most {SELF_APPROVAL_MAX_DAYS} days from approved_on")
 
 
 # --------------------------------------------------------------------------- #

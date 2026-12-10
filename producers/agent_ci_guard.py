@@ -28,6 +28,12 @@ AGENT_ACTIONS = re.compile(
     r"sourcegraph/amp[\w-]*|block/goose[\w-]*)(@|$)", re.IGNORECASE)
 AGENT_CLI = re.compile(
     r"(^|[\s;&|(])(claude|codex|gemini|aider|opencode|cursor-agent|goose|openhands|amp)\s+(-|exec|run|-p|\")", re.IGNORECASE)
+# The same agents started through a package runner, the way their own docs often show it:
+# `npx @anthropic-ai/claude-code -p ...`, `npx -y @google/gemini-cli`, `uvx --from aider-chat aider`.
+AGENT_PACKAGES = re.compile(
+    r"(^|[\s;&|(])(npx|bunx|pnpx|pnpm\s+dlx|yarn\s+dlx|uvx|pipx\s+run)\b[^\n;&|]*?"
+    r"(@anthropic-ai/claude-code|@openai/codex|@google/gemini-cli|aider-chat|opencode-ai|@sourcegraph/amp|"
+    r"cursor-agent|goose-ai|openhands-ai)\b", re.IGNORECASE)
 UNTRUSTED_TRIGGERS = {"pull_request_target", "issues", "issue_comment", "pull_request_review",
                       "pull_request_review_comment", "discussion", "discussion_comment", "workflow_run"}
 UNTRUSTED_FIELDS = re.compile(
@@ -43,6 +49,11 @@ TOOL_LIMIT = re.compile(r"allowed[-_]?tools|disallowed[-_]?tools|--sandbox|sandb
 SECRET_REF = re.compile(r"\$\{\{\s*secrets\.(?!GITHUB_TOKEN\b)\w+", re.IGNORECASE)
 SHA_PIN = re.compile(r"@[0-9a-f]{40}$")
 WRITE_SCOPES = {"contents", "pull-requests", "issues", "actions", "id-token", "packages", "deployments"}
+
+
+def runs_an_agent(script: str) -> bool:
+    """Does this shell text start a coding agent, by its command or through a package runner?"""
+    return bool(AGENT_CLI.search(script) or AGENT_PACKAGES.search(script))
 
 
 def _finding(rule: str, severity: str, location: str, title: str) -> dict:
@@ -78,7 +89,7 @@ def _agent_steps(job: dict) -> list[tuple[int, dict]]:
     steps = []
     for index, step in enumerate(job.get("steps") or []):
         if isinstance(step, dict) and (AGENT_ACTIONS.match(str(step.get("uses", "")))
-                                       or AGENT_CLI.search(str(step.get("run", "")))):
+                                       or runs_an_agent(str(step.get("run", "")))):
             steps.append((index, step))
     return steps
 
@@ -161,7 +172,7 @@ def scan_gitlab_ci(path: Path, rel: str) -> list[dict]:
             continue
         script = "\n".join(str(line) for key in ("before_script", "script", "after_script")
                            for line in (job.get(key) or []) if not isinstance(line, (dict, list)))
-        if not AGENT_CLI.search(script):
+        if not runs_an_agent(script):
             continue
         where = f"{rel}:{job_name}"
         if GITLAB_UNTRUSTED.search(script):

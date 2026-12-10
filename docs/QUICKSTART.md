@@ -115,7 +115,9 @@ git add .secrets.baseline .aisec/policy.json
 On fastmcp (about 1,200 Python files) the baseline took 81 seconds; G1 went from 337
 findings to none, and a token added afterwards blocked at once. Later, `detect-secrets audit
 .secrets.baseline` marks each entry, and removing `accept_unaudited_baseline` returns to
-strict: only audited entries are skipped.
+strict: only audited entries are skipped. While in ratchet mode, a pull request that
+regenerates the baseline turns its own new secrets into "known debt": keep `.secrets.baseline`
+under CODEOWNERS (section 5) so that change needs a second person.
 
 From now on every `git commit` runs the doctor and the PR gates, the same command as CI, so a
 commit the hook lets through is one CI lets through. (The kit's own tests run only on commits to the kit.)
@@ -188,6 +190,14 @@ jobs:
 - The job installs the same lock file and binaries as `bootstrap.py`, on `ubuntu-24.04`
   with Python 3.12, so a green laptop run predicts a green CI run.
 - Make the check required (branch protection or a ruleset) so a red gate blocks the merge.
+- Protect what the gates read. A pull request is judged with its own `.aisec/` files, secrets
+  baseline and `.semgrepignore`, so a change to them can change the verdict: a higher
+  threshold, a new exception, a prompt pinned again, a baseline regenerated with a new secret in
+  it. Copy `~/aisec-kit/examples/CODEOWNERS` to `.github/CODEOWNERS`, name your security owners
+  and turn on "Require review from Code Owners", so each of those changes needs a second person.
+  Inline suppressions (`# nosec`, `nosemgrep`, `pragma: allowlist secret`) are honoured by the
+  scanners and need the same eye in code review. (1.1 reads `.aisec/` from the base branch on
+  pull requests.)
 - `run_evaluation: true` adds the `supply_chain` (G6) and `evaluation` (G8, G9) stages on a
   self-hosted runner labelled `ai-eval`, never on pull requests. The runner needs Python 3.12
   and, for local models, Ollama on `127.0.0.1:11434` started with `OLLAMA_NO_CLOUD=1`, so nothing leaves the host; the job builds the tool, model-tool and

@@ -190,6 +190,18 @@ class AgentCiGuardTests(Repo):
         self.assertEqual(locations, {".github/workflows/x.yml", ".gitlab-ci.yml"})
         self.assertIn("untrusted-trigger-with-privilege", self.rules())
 
+    def test_an_agent_started_through_a_package_runner_is_an_agent(self) -> None:
+        """`npx @anthropic-ai/claude-code -p` is how several agents' own docs show it in CI."""
+        for run in ("npx -y @anthropic-ai/claude-code -p \"${{ github.event.issue.body }}\"",
+                    "pnpm dlx @google/gemini-cli --yolo", "uvx --from aider-chat aider --yes"):
+            with self.subTest(run=run):
+                self.write(".github/workflows/x.yml", "on: issues\npermissions: write-all\njobs:\n  a:\n"
+                           f"    steps:\n      - run: '{run}'\n")
+                self.assertIn("untrusted-trigger-with-privilege", self.rules())
+        self.write(".github/workflows/x.yml", "on: issues\njobs:\n  a:\n    steps:\n"
+                   "      - run: npm install @anthropic-ai/claude-code\n")
+        self.assertEqual(self.rules(), set())  # installing is not running
+
     def test_findings_contract_feeds_the_gate(self) -> None:
         self.write(".github/workflows/triage.yml", VULNERABLE_WORKFLOW)
         self.write("ev.json", agent_ci_guard.scan(self.root))
@@ -229,6 +241,27 @@ class McpGuardTests(Repo):
         self.assertNotIn("pinned", found)
         self.assertIn("server-changed-since-review", found["local"])
         self.assertIn("server-not-allow-listed", found["fetch"])
+
+    def test_wrapped_launchers_other_clients_and_secrets_in_arguments(self) -> None:
+        """cmd /c npx, bash -c and env still start npx; Gemini CLI and Cline keep servers in their own
+        files; Windsurf calls the endpoint serverUrl; a key on the command line is still a literal secret."""
+        self.write(".gemini/settings.json", {"mcpServers": {
+            "win": {"command": "cmd", "args": ["/c", "npx", "-y", "some-server"]},
+            "sh": {"command": "bash", "args": ["-lc", "npx -y some-server"]},
+            "env": {"command": "env", "args": ["A=1", "uvx", "mcp-server-git"]},
+            "ok": {"command": "cmd.exe", "args": ["/c", "npx", "-y", "pkg@1.2.3"]}}})
+        self.write("cline_mcp_settings.json", {"mcpServers": {
+            "wind": {"serverUrl": "http://mcp.example.com/sse"},
+            "key": {"command": "node", "args": ["s.js", "--api-key", "sk-live-secretvalue"]},
+            "ref": {"command": "node", "args": ["s.js", "--token", "${GH_TOKEN}"]}}})
+        report = mcp_guard.scan(self.root, None)
+        found: dict[str, set[str]] = {}
+        for f in report["findings"]:
+            found.setdefault(f["location"].split(":")[-1], set()).add(f["rule"])
+        self.assertEqual(found, {"win": {"unpinned-package"}, "sh": {"unpinned-package"},
+                                 "env": {"unpinned-package"}, "wind": {"remote-server-without-tls"},
+                                 "key": {"inline-secret"}})
+        self.assertNotIn("sk-live-secretvalue", json.dumps(report))
 
     def test_secret_values_never_appear_in_report(self) -> None:
         self.write(".mcp.json", self.CONFIG)
@@ -441,6 +474,49 @@ class CliTests(Repo):
                                "--config", str(self.config([]))])
         self.assertEqual(code, 2)
         self.assertFalse((self.root / "missing").exists())
+
+    def test_a_skipped_step_leaves_no_evidence_to_judge(self) -> None:
+        """A committed (or left-over) report at a skipped step's path is not this run's evidence."""
+        self.write("reports/aisec/g.json", {"runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]})
+        cfg = self.config([{"id": "eval", "stage": "pr", "evidence": "{evidence_dir}/g.json",
+                            "requires_vars": ["eval_target"], "argv": ["{python}", "-c", "pass"]}])
+        pol = self.policy([{"id": "G", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/g.json",
+                            "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg),
+                               "--policy", str(pol)])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual((code, report["steps"][0]["status"], report["gates"][0]["status"]),
+                         (1, "skipped", "missing_evidence"))
+
+    def test_the_repository_cannot_move_the_built_in_variables(self) -> None:
+        """vars.json pointing evidence_dir at committed fake reports would let a pull request pick its verdict."""
+        for name in ("evidence_dir", "kit", "python", "root", "today"):
+            with self.subTest(name=name):
+                self.write(".aisec/vars.json", {name: "elsewhere"})
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                       "--config", str(self.config([]))])
+                self.assertEqual(code, 2)
+                self.assertIn("built-in variables", err.getvalue())
+        self.write(".aisec/vars.json", {"eval_target": "http://127.0.0.1:1"})  # ordinary variables still work
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                         "--config", str(self.config([]))]), 0)
+
+    def test_a_blank_profiles_option_is_a_configuration_error(self) -> None:
+        """--profiles " " would otherwise declare no profile and switch every profile gate off."""
+        for blank in (" ", ",", " , "):
+            with self.subTest(blank=blank), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                             "--config", str(self.config([])), "--profiles", blank]), 2)
+
+    def test_a_missing_exceptions_file_named_on_the_command_line_is_an_error(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([])),
+                               "--exceptions", str(self.root / "typo.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("no such file", err.getvalue())
 
     def test_a_kit_producer_note_reaches_the_output_and_the_report(self) -> None:
         """secrets_scope says on stderr when it falls back to a full scan; the user must see that."""
