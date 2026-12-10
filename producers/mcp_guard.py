@@ -213,8 +213,9 @@ def _container_findings(args: list[str], where: str) -> list[dict]:
     findings = []
     images = [a for a in args if "/" in a or ":" in a and not a.startswith("-") and "=" not in a]
     if images and not any("@sha256:" in image for image in images):
-        findings.append(_finding("image-not-pinned-by-digest", "MEDIUM", where,
-                                 "container image referenced by tag, not digest"))
+        # HIGH like an unpinned package: a tag can be pushed again with other code after the review.
+        findings.append(_finding("image-not-pinned-by-digest", "HIGH", where,
+                                 "container image referenced by tag, not digest: it can change after review"))
     return findings + _isolation_findings(_run_options(args), where)
 
 

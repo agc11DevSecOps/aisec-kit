@@ -148,33 +148,34 @@ class ToolLockTests(unittest.TestCase):
         self.assertNotRegex(lock, r"(?m)^semgrep==", "Semgrep pins a vulnerable mcp; G2 uses the Opengrep binary")
         self.assertNotRegex(lock, r"(?m)^mcp==1\.", "mcp 1.x is back in the tools lock")
 
+    @staticmethod
+    def pinned(line: str, value: str) -> bool:
+        """Would G1 drop the candidate `value` found on `line` as a pinned hash?"""
+        sys.path.insert(0, str(KIT / "producers"))
+        import secrets_scope
+        return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line)
+
     def test_g1_ignores_a_pinned_commit_sha_in_a_workflow_and_nothing_else(self) -> None:
-        config = json.loads((KIT / "config" / "aisec.config.json").read_text(encoding="utf-8"))
-        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
-        pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
         sha = hashlib.sha1(b"any commit").hexdigest()  # built at run time: a literal SHA here would itself trip G1
-        self.assertTrue(pattern.search(f"      kit_ref: {sha}"))
-        self.assertTrue(pattern.search(f'      kit_ref: "{sha}"'))
-        self.assertFalse(pattern.search(f"      api_key: {sha}"))
-        self.assertFalse(pattern.search(f"      kit_ref: {sha} # plus something else"))
+        self.assertTrue(self.pinned(f"      kit_ref: {sha}", sha))
+        self.assertTrue(self.pinned(f'      kit_ref: "{sha}"', sha))
+        self.assertFalse(self.pinned(f"      api_key: {sha}", sha))
+        self.assertFalse(self.pinned(f"      kit_ref: {sha} # plus something else", sha))
         # The same commit checked out with actions/checkout (`ref:`), as a client's evaluation job does.
-        self.assertTrue(pattern.search(f"          ref: {sha}"))
-        self.assertTrue(pattern.search(f"          ref: '{sha}'"))
-        self.assertFalse(pattern.search(f"          ref: {sha} # a comment could hide a secret"))
-        self.assertFalse(pattern.search(f"          refresh_token: {sha}"))
-        self.assertFalse(pattern.search(f"          preref: {sha}"))
+        self.assertTrue(self.pinned(f"          ref: {sha}", sha))
+        self.assertTrue(self.pinned(f"          ref: '{sha}'", sha))
+        self.assertFalse(self.pinned(f"          ref: {sha} # a comment could hide a secret", sha))
+        self.assertFalse(self.pinned(f"          refresh_token: {sha}", sha))
+        self.assertFalse(self.pinned(f"          preref: {sha}", sha))
 
     def test_the_documented_workflow_snippets_pass_g1(self) -> None:
         """A user who copies the README or QUICKSTART workflow must not get a G1 finding on kit_ref."""
-        config = json.loads((KIT / "config" / "aisec.config.json").read_text(encoding="utf-8"))
-        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
-        pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
         for doc in ("README.md", "docs/QUICKSTART.md"):
             lines = [line for line in (KIT / doc).read_text(encoding="utf-8").splitlines()
                      if re.match(r"\s*kit_ref:\s*[0-9a-f]{40}", line)]
             self.assertTrue(lines, doc)
             for line in lines:
-                self.assertTrue(pattern.search(line), f"{doc}: {line.strip()}")
+                self.assertTrue(self.pinned(line, line.split(":", 1)[1].strip()), f"{doc}: {line.strip()}")
 
     def test_g1_skips_only_the_hash_pinned_vendored_rules(self) -> None:
         policy = json.loads((KIT / "policy" / "ai-security-gates.v2.json").read_text(encoding="utf-8"))

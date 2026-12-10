@@ -147,10 +147,11 @@ class ProducerTests(unittest.TestCase):
 
     def test_an_exclude_that_matches_everything_is_refused(self) -> None:
         self.write("requirements.txt", "flask>=3\n")
-        for pattern in ("*", "**/*", "*/*"):
+        for pattern in ("*", "?*", "[!.]*", "*/*,*"):  # judged by what they match, not how they are spelt
             with self.subTest(pattern=pattern), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(self.run_producer("--exclude", pattern), 2)
             self.assertFalse(self.out.exists())
+        self.assertEqual(self.run_producer("--exclude", "*/fixtures/*,labs/*"), 0)  # ordinary exclusions still work
 
     def test_excluded_fixtures_are_ignored(self) -> None:
         self.write("fase6/fixtures/osv-offline-npm/package-lock.json", "{}")
