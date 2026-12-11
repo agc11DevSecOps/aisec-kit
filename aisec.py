@@ -372,7 +372,7 @@ def run_step(step: dict, root: Path, variables: dict[str, str]) -> dict:
     Statuses: skipped, tool_missing, timeout, failed_to_start, tool_error, ran.
     """
     record = {"id": step["id"], "tool": substitute(step.get("tool", step["argv"][0]), variables),
-              "evidence": step["evidence"]}
+              "evidence": substitute(step["evidence"], variables)}
     if step["_skip"]:
         _drop_stale_evidence(step, root, variables)
         return {**record, "status": "skipped", "detail": step["_skip"]}

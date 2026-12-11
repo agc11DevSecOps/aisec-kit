@@ -236,6 +236,27 @@ class AgentCiGuardTests(Repo):
         self.write("scripts/triage.sh", "make lint\n")
         self.assertEqual(self.rules(), set())
 
+    def test_an_agent_started_from_python_or_javascript_is_found(self) -> None:
+        for code in ('subprocess.run(["claude", "-p", prompt])', 'os.system("claude -p hi")',
+                     'subprocess.run(["sh", "-c", "gemini -p \\"x\\""])', 'execSync("npx @anthropic-ai/claude-code -p hi")'):
+            with self.subTest(code=code):
+                self.write(".github/workflows/t.yml", "on: issues\npermissions:\n  contents: write\njobs:\n  t:\n"
+                           "    steps:\n      - run: python tools/x.py\n")
+                self.write("tools/x.py", code + "\n")
+                self.assertIn("untrusted-trigger-with-privilege", self.rules())
+        self.write("tools/x.py", 'print("claude is a name")\n')
+        self.assertEqual(self.rules(), set())
+
+    def test_a_read_only_caller_of_a_reusable_workflow_is_not_a_write_token(self) -> None:
+        self.write(".github/workflows/caller.yml", "on: issue_comment\npermissions:\n  contents: read\njobs:\n"
+                   "  t:\n    uses: ./.github/workflows/agent.yml\n")
+        self.write(".github/workflows/agent.yml", "on: workflow_call\njobs:\n  run:\n    steps:\n"
+                   "      - uses: anthropics/claude-code-action@" + "0" * 40 + "\n")
+        found = {f["rule"] for f in agent_ci_guard.scan(self.root)["findings"]
+                 if f["location"].startswith(".github/workflows/caller.yml")}
+        self.assertNotIn("permissions-not-declared", found)
+        self.assertNotIn("untrusted-trigger-with-privilege", found)
+
     def test_npm_exec_paths_and_single_quoted_prompts_start_agents_too(self) -> None:
         for script in ("npm exec -y @anthropic-ai/claude-code -- -p x", "npm x @openai/codex exec y",
                        "./node_modules/.bin/claude -p x", "$HOME/.local/bin/aider --yes", "claude 'fix it'"):
@@ -374,9 +395,9 @@ class BanditTrackedTests(Repo):
     def test_ignored_and_venv_files_are_not_listed(self):
         self.write(".gitignore", ".venv/\n.tools/\n")
         self.write("app/main.py", "x = 1\n")
-        self.write("fase/.venv/lib/site-packages/pkg/mod.py", "x = 1\n")
+        self.write("lab/.venv/lib/site-packages/pkg/mod.py", "x = 1\n")
         self.write(".venv/lib/mod.py", "x = 1\n")
-        self.write("fase/.tools/codeql/stub.py", "x = 1\n")
+        self.write("lab/.tools/codeql/stub.py", "x = 1\n")
         self.git("init", "-q")
         self.git("add", "-A")
         self.git("commit", "-qm", "init")

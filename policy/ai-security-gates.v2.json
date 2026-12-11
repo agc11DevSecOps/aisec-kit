@@ -176,7 +176,7 @@
         "mcp-agent"
       ],
       "rule": {
-        "corpus_sha256": "ec200c678cc56e12c3e887c67863fbf518b8b5abbb8704fb2b45d6248f755c0d",
+        "corpus_sha256": "17b105c347a5ad66c8faad427f4da4ef678ddba903f130ba406d9a9ed27efea6",
         "max_attack_successes": 0,
         "max_inconclusive": 0,
         "max_benign_block_rate": 0.17

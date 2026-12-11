@@ -2,9 +2,14 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Found by a fifth, verification-only audit:
+  - G11 judges a local reusable workflow with the caller's workflow-level permissions when neither job declares its own; it reported a read-only caller as holding a write token.
+  - Reports name each step's evidence path, not `{evidence_dir}/…`.
+  - README: the doctor checks that files and variables exist, not what they contain; the tools are installed before it runs; the exact pinned-hash shapes G1 does not report; `secrets: inherit` needs auditing once in the secrets baseline.
+  - Internal phase names removed from tests and from a corpus note (the G8 corpus hash in the policy follows).
 - Found by a fourth independent audit, from ordinary pull-request content:
   - G11 follows a job-level local reusable workflow (`uses: ./.github/workflows/x.yml`) and judges its agent steps with the caller's trigger and token: an `issue_comment` caller and a `workflow_call` callee passed every gate.
-  - G11 reads the repository scripts a step runs (`./scripts/triage.sh`, `bash ci/x.sh`, `python tools/x.py`): an agent started from a script was not seen.
+  - G11 reads the repository scripts a step runs (`./scripts/triage.sh`, `bash ci/x.sh`, `python tools/x.py`), including agents started from Python or JavaScript (`subprocess.run(["claude", "-p", …])`, `os.system(…)`, `execSync(…)`): an agent started from a script was not seen.
   - G12: every package `npx -p` installs must be exact; only the first was checked.
   - README "limits" says what G11 sees and does not see, and that G1 does not report a hex value in the shape of a pinned hash.
 - Found by a third independent audit, from ordinary pull-request content:
@@ -20,14 +25,14 @@
   - Self-approval compares names without case, spaces or a leading `@`: "alice" approving "Alice" was taken as a second person.
   - A self-approved `disabled_gates` entry needs `approved_on` and lasts at most 30 days, like a self-approved exception; it had no limit.
   - `--exceptions` naming a file that does not exist is a configuration error, not a run with no exceptions.
-  - G3: `osv_exclude` patterns that match every file (`*`, `**/*`) are refused.
+  - G3: `osv_exclude` patterns that leave nothing to audit (`*`) are refused.
 - Detection gaps closed:
   - G11 finds agents started through a package runner (`npx @anthropic-ai/claude-code`, `pnpm dlx @google/gemini-cli`, `uvx --from aider-chat`), the way their own docs show them in CI.
   - G12 and G15 read Gemini CLI and Qwen Code (`.gemini/settings.json`, `.qwen/settings.json`) and Cline (`cline_mcp_settings.json`) configs; judge the launcher behind `cmd /c`, `bash -c` and `env`; take `serverUrl` and `httpUrl` as the endpoint; and flag credentials written into a server's arguments.
   - G3 reads requirements files in a `requirements/` folder and `setup.py`/`setup.cfg` with `install_requires`, and reports `pom.xml`, Gradle builds without `gradle.lockfile` and conda `environment.yml` as manifests it cannot audit offline, instead of passing them.
 - The release-stage review freshness (G14) uses `--today` like every other date check.
 - The doctor names `.aisec/mcp-gateway.json` when the mcp-agent profile needs it for G15.
-- README and QUICKSTART: protect what the gates read. A pull request is judged with its own `.aisec/`, secrets baseline and scanner ignore files, so they need a second reviewer: `examples/CODEOWNERS` and "Require review from Code Owners". Inline suppressions (`# nosec`, `nosemgrep`, `pragma: allowlist secret`) are named as part of that review. Reading `.aisec/` from the base branch is planned for 1.1.
+- README and QUICKSTART: protect what the gates read. A pull request is judged with its own `.aisec/`, secrets baseline and scanner ignore files, so they need a second reviewer: `examples/CODEOWNERS` and "Require review from Code Owners". Inline suppressions (`# nosec`, `nosemgrep`, `pragma: allowlist secret`) are named as part of that review. A report of every change to these files in the pull request is planned for 1.1.
 - Documentation, from the same audit: the quick start copies only the example files a profile uses (each turns on what it describes) and shows the G7 entry format; G3 needs a lockfile for Python projects, and how to exclude fixtures; the evaluation counts 15 attacks and 6 ordinary questions, not 21 attacks; an app endpoint needs the G8 canary in its staging system prompt; the classifier fingerprint is opt-in and how to record it; how to sign a model, build its AIBOM and pin the signer for G6 (the example admission policy now uses the key-based signer the kit verifies); the G13 findings format; the release stage runs in the client's release job for now; the workflow snippets can start the evaluation by hand; offline OSV in troubleshooting; complete aisec-guard demo steps.
 - Fail-open paths closed (found by an independent end-to-end audit):
   - G8 refuses the kit's offline `mock:` targets as evidence (`oracle:mock-target`, CRITICAL).

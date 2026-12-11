@@ -196,8 +196,8 @@ jobs:
   it. Copy `~/aisec-kit/examples/CODEOWNERS` to `.github/CODEOWNERS`, name your security owners
   and turn on "Require review from Code Owners", so each of those changes needs a second person.
   Inline suppressions (`# nosec`, `nosemgrep`, `pragma: allowlist secret`) are honoured by the
-  scanners and need the same eye in code review. (1.1 reads `.aisec/` from the base branch on
-  pull requests.)
+  scanners and need the same eye in code review. (1.1 lists every change to these files at the
+  top of the pull-request report.)
 - `run_evaluation: true` adds the `supply_chain` (G6) and `evaluation` (G8, G9) stages on a
   self-hosted runner labelled `ai-eval`, never on pull requests. The runner needs Python 3.12
   and, for local models, Ollama on `127.0.0.1:11434` started with `OLLAMA_NO_CLOUD=1`, so nothing leaves the host; the job builds the tool, model-tool and
