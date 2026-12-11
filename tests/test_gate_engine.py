@@ -72,6 +72,23 @@ class AdapterTests(GateTestCase):
                               "locations": [{"physicalLocation": {"artifactLocation": {"uri": "a.py"},
                                                                   "region": {"startLine": 1}}}]}]}]}
 
+    def test_a_result_without_a_level_takes_its_rules_default_level(self) -> None:
+        """Opengrep writes the level on the rule (defaultConfiguration), not on each result. An
+        ERROR rule without a security-severity must still be HIGH, not the SARIF default warning."""
+        sarif = {"runs": [{"tool": {"driver": {"name": "Opengrep", "rules": [
+            {"id": "aisec-x", "defaultConfiguration": {"level": "error"}, "properties": {}},
+            {"id": "plain", "properties": {}}]}},
+            "results": [{"ruleId": "aisec-x", "message": {"text": "m"}}, {"ruleId": "plain", "message": {"text": "m"}},
+                        {"ruleId": "aisec-x", "level": "note", "message": {"text": "m"}}]}]}
+        self.assertEqual([i.severity for i in ge.parse_sarif(sarif, {})], ["HIGH", "MEDIUM", "LOW"])
+
+    def test_every_kit_ai_rule_declares_the_severity_the_gate_reads(self) -> None:
+        import yaml
+        for path in sorted((Path(__file__).resolve().parents[1] / "rules" / "sast" / "aisec").glob("*.yaml")):
+            for rule in yaml.safe_load(path.read_text())["rules"]:
+                expected = {"ERROR": "High", "WARNING": "Medium"}[rule["severity"]]
+                self.assertEqual(rule["metadata"].get("security-severity"), expected, f"{path.name}: {rule['id']}")
+
     def test_sarif_word_security_severity_as_in_gitlab_rules(self) -> None:
         self.ws.write("ev.json", self.sarif_with("High"))
         result = self.run_gate(gate(adapter="sarif"))
