@@ -391,32 +391,42 @@ def parse_llm_triage(data: object, rule: dict) -> list[Issue]:
     ]
 
 
-def _sarif_severity(result: dict, rules: dict) -> str:
-    """Map a SARIF result to a severity. Tool-specific properties win over the generic level."""
+def _sarif_severity(result: dict, rules: dict, levels: dict | None = None) -> str:
+    """Map a SARIF result to a severity. Tool-specific properties win over the generic level; a
+    result without a level takes its rule's defaultConfiguration.level, as SARIF 2.1.0 says, and
+    only then "warning". Opengrep writes the level on the rule, not on each result: reading only the
+    result made every ERROR rule without a security-severity a MEDIUM, below a HIGH threshold."""
     props = result.get("properties") if isinstance(result.get("properties"), dict) else {}
-    rule_props = rules.get(result.get("ruleId"), {})
-    for source in (props, rule_props):
-        for key, value in source.items():
-            if key.endswith("/severity") or key == "severity":
-                text = str(value).upper()
-                if text in SEVERITIES:
-                    return text
-                if text in ("INFORMATIONAL", "UNKNOWN"):
-                    return "INFO"
-        score = source.get("security-severity")
-        if score is not None:
-            # GitHub's convention is a CVSS-like number; GitLab's rules put a word (High, Medium...).
-            word = str(score).strip().upper()
-            if word in SEVERITIES:
-                return word
-            if word in ("INFORMATIONAL", "UNKNOWN"):
+    for source in (props, rules.get(result.get("ruleId"), {})):
+        declared = _declared_severity(source)
+        if declared:
+            return declared
+    return _norm_severity(result.get("level") or (levels or {}).get(result.get("ruleId")) or "warning")
+
+
+def _declared_severity(source: dict) -> str | None:
+    """A severity a tool states in properties: `<tool>/severity` or `severity` as a word, or
+    `security-severity` as a word (GitLab's rules) or a CVSS-like number (GitHub's convention)."""
+    for key, value in source.items():
+        if key.endswith("/severity") or key == "severity":
+            text = str(value).upper()
+            if text in SEVERITIES:
+                return text
+            if text in ("INFORMATIONAL", "UNKNOWN"):
                 return "INFO"
-            try:
-                number = float(score)
-            except (TypeError, ValueError) as error:
-                raise EvidenceError("sarif: invalid security-severity") from error
-            return "CRITICAL" if number >= 9 else "HIGH" if number >= 7 else "MEDIUM" if number >= 4 else "LOW"
-    return _norm_severity(result.get("level", "warning"))
+    score = source.get("security-severity")
+    if score is None:
+        return None
+    word = str(score).strip().upper()
+    if word in SEVERITIES:
+        return word
+    if word in ("INFORMATIONAL", "UNKNOWN"):
+        return "INFO"
+    try:
+        number = float(score)
+    except (TypeError, ValueError) as error:
+        raise EvidenceError("sarif: invalid security-severity") from error
+    return "CRITICAL" if number >= 9 else "HIGH" if number >= 7 else "MEDIUM" if number >= 4 else "LOW"
 
 
 def _sarif_location(result: dict) -> str:
@@ -442,6 +452,15 @@ def _sarif_rule(result: dict, tool: str) -> str:
     return rule_id if rule_id.startswith(tool) else f"{tool}:{rule_id}"
 
 
+def _rule_maps(driver: dict) -> tuple[dict, dict]:
+    """Per rule id: its properties, and its defaultConfiguration.level where it has one."""
+    entries = [r for r in driver.get("rules") or [] if isinstance(r, dict)]
+    rules = {r.get("id"): (r.get("properties") or {}) for r in entries}
+    levels = {r.get("id"): r["defaultConfiguration"].get("level")
+              for r in entries if isinstance(r.get("defaultConfiguration"), dict)}
+    return rules, levels
+
+
 def parse_sarif(data: object, rule: dict) -> list[Issue]:
     """Generic SARIF 2.1.0 adapter: zizmor, Semgrep, Gitleaks, Checkov, Grype, CodeQL and others.
 
@@ -453,12 +472,12 @@ def parse_sarif(data: object, rule: dict) -> list[Issue]:
         _require(isinstance(run, dict) and isinstance(run.get("results"), list), "sarif: run without results list")
         driver = ((run.get("tool") or {}).get("driver") or {})
         tool = str(driver.get("name", "sarif")).lower()
-        rules = {r.get("id"): (r.get("properties") or {}) for r in driver.get("rules") or [] if isinstance(r, dict)}
+        rules, levels = _rule_maps(driver)
         for result in run["results"]:
             _require(isinstance(result, dict), "sarif: result is not an object")
             if result.get("kind") in ("pass", "notApplicable") or result.get("suppressions"):
                 continue
-            issues.append(Issue(rule=_sarif_rule(result, tool), severity=_sarif_severity(result, rules),
+            issues.append(Issue(rule=_sarif_rule(result, tool), severity=_sarif_severity(result, rules, levels),
                                 location=_sarif_location(result),
                                 title=str((result.get("message") or {}).get("text", ""))[:200]))
     return issues
