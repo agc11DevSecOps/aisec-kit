@@ -596,6 +596,28 @@ class OsvEdgeTests(unittest.TestCase):
         self.assertEqual(issue.severity, "HIGH")
 
 
+class OsvNothingToAuditTests(GateTestCase):
+    """A repository with no dependency file at all: G3 audited nothing, so it is N/A, not PASS."""
+
+    def gate(self) -> dict:
+        return {"id": "G3", "stage": "pr", "adapter": "osv", "evidence": "osv.json", "mode": "enforce",
+                "fail_on_severity": "HIGH"}
+
+    def test_no_lockfile_and_no_manifest_is_not_applicable(self) -> None:
+        self.ws.write("osv.json", {"results": [], "aisec": {"lockfiles": [], "unlocked_manifests": []}})
+        result = self.run_gate(self.gate())
+        self.assertEqual(result.status, "skipped")
+        self.assertIn("no dependency manifest", result.detail)
+
+    def test_a_lockfile_with_no_vulnerability_still_passes(self) -> None:
+        self.ws.write("osv.json", {"results": [], "aisec": {"lockfiles": ["uv.lock"], "unlocked_manifests": []}})
+        self.assertEqual(self.run_gate(self.gate()).status, "pass")
+
+    def test_raw_osv_output_without_the_kit_block_is_judged_as_before(self) -> None:
+        self.ws.write("osv.json", {"results": []})
+        self.assertEqual(self.run_gate(self.gate()).status, "pass")
+
+
 class SarifLocationTests(unittest.TestCase):
     def test_a_result_without_a_file_is_located_as_unknown(self) -> None:
         data = {"runs": [{"tool": {"driver": {"name": "zizmor"}},
