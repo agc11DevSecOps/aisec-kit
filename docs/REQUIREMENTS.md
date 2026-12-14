@@ -64,10 +64,18 @@ mkdir -p .aisec/models
 $M/python -c "from cryptography.hazmat.primitives import serialization as s; from cryptography.hazmat.primitives.asymmetric import ec; k = ec.generate_private_key(ec.SECP256R1()); open('/secure/place/model-signing.key', 'wb').write(k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())); open('.aisec/models/model-signing.pub.pem', 'wb').write(k.public_key().public_bytes(s.Encoding.PEM, s.PublicFormat.SubjectPublicKeyInfo))"
 # 2. Sign the model directory.
 $M/model_signing sign key models/my-model --private_key /secure/place/model-signing.key --signature .aisec/models/model.sig
-# 3. The AIBOM, from metadata you write: {"model_id": "org/name", "revision": "<commit SHA>", "publisher": "org"}
-python3 ~/aisec-kit/core/model_provenance.py aibom --model-dir models/my-model --metadata model-metadata.json \
+# 3. The AIBOM, from metadata you write outside the repository. All of it is needed: the example
+#    policy asks for a complete AIBOM (min_completeness 100), and a missing licence, dataset or use
+#    case denies admission (aibom_incomplete). The revision is the commit that brought the model.
+cat > ~/model-metadata.json <<EOF
+{"model_id": "org/name", "revision": "$(git log -1 --format=%H -- models/my-model)", "publisher": "org",
+ "license": "Apache-2.0", "datasets": ["what it was trained on"], "use_cases": ["what it is used for"]}
+EOF
+python3 ~/aisec-kit/core/model_provenance.py aibom --model-dir models/my-model --metadata ~/model-metadata.json \
     --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --out .aisec/aibom.json
-# 4. The signer to pin in .aisec/model_admission_policy.json (copied from the kit's examples):
+# 4. The admission policy: copy the kit's example, then set approved_publishers to ["org"],
+#    approved_models to [{"model_id": "org/name", "revision": "<the same SHA>"}] and signer.identity to:
+cp ~/aisec-kit/examples/dot-aisec/model_admission_policy.json .aisec/
 echo "key:sha256:$(sha256sum .aisec/models/model-signing.pub.pem | cut -d' ' -f1)"   # issuer: local-key
 ```
 

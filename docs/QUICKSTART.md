@@ -244,6 +244,35 @@ The script fetches the registration token with `gh` and hands it to the runner t
 environment, never on the command line; when the job ends, or on Ctrl+C, it removes the
 registration and deletes the work folder. Start your app and Ollama before terminal 2.
 
+
+### The release gates (G14)
+
+The reusable workflow runs the pull-request, supply-chain and evaluation stages. Until 1.1 the
+`release` stage (G14, deep reviews up to date) runs in a job of your own. This one runs on a `v*` tag
+with the same kit commit as the `uses:` line, and puts the report in the run summary. Add
+`tags: ["v*"]` under `push:` in the workflow's `on:`.
+
+```yaml
+  release-gates:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: agc11DevSecOps/aisec-kit
+          # kit_ref: the same commit SHA as in uses:, alone on its line
+          ref: <the same 40-character commit SHA>
+          path: kit
+          persist-credentials: false
+      - name: Release gates
+        run: python3 kit/aisec.py run --stage release --root repo --summary "$GITHUB_STEP_SUMMARY"
+```
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
