@@ -2,6 +2,9 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Found in the end-to-end session:
+  - G3 reports N/A, not PASS, when the repository has no dependency manifest or lockfile at all: it had nothing to audit.
+  - README step 4 says what a single maintainer can do, since GitHub does not let anyone approve their own pull request.
 - Found in the end-to-end session, on a planted vulnerability:
   - G2: the kit's own AI rules (`rules/sast/aisec/`: LLM output to code execution or SQL, dangerous agent tools, unsafe model loading, user input in the system prompt) never blocked. Their results reached the gate as MEDIUM, under its HIGH threshold: the rules declared no `security-severity`, Opengrep puts the level on the rule rather than on each result, and the engine read only the result. The engine now falls back to the rule's `defaultConfiguration.level`, as SARIF 2.1.0 says, and every AI rule declares its `security-severity`.
 - Found by a fifth, verification-only audit:

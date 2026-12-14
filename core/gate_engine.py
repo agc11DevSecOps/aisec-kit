@@ -859,6 +859,29 @@ def _excluded(issue: Issue, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch("/" + path, pattern) for pattern in patterns)
 
 
+def _parse_evidence(gate: dict, adapter: object, raw: bytes, root: Path, result: GateResult) -> list | None:
+    """The evidence's issues, or None with result.status and result.detail set: unreadable evidence
+    is malformed, and a G3 run that found no dependency file at all is not applicable."""
+    try:
+        data = json.loads(raw)
+        issues = adapter.parse(data, {**gate.get("rule", {}), "_root": str(root)})
+    except (json.JSONDecodeError, EvidenceError, TypeError, AttributeError) as error:
+        result.status, result.detail = "malformed_evidence", str(error)[:300]
+        return None
+    if gate["adapter"] == "osv" and _no_dependency_files(data):
+        result.status, result.detail = "skipped", "not applicable: no dependency manifest or lockfile in this repository"
+        return None
+    return issues
+
+
+def _no_dependency_files(data: object) -> bool:
+    """The kit's OSV producer found no lockfile and no manifest at all: G3 had nothing to audit, which
+    is "not applicable", not a pass. Raw OSV-Scanner output (no `aisec` block) is never read this way."""
+    meta = data.get("aisec") if isinstance(data, dict) else None
+    return (isinstance(meta, dict) and meta.get("lockfiles") == [] and meta.get("unlocked_manifests") == []
+            and not data.get("results"))
+
+
 def _read_evidence(gate: dict, root: Path, result: GateResult) -> bytes | None:
     """The gate's evidence file, or None with result.status and result.detail saying why not.
 
@@ -917,10 +940,8 @@ def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date
         return result
     result.evidence_sha256 = hashlib.sha256(raw).hexdigest()
 
-    try:
-        issues = adapter.parse(json.loads(raw), {**gate.get("rule", {}), "_root": str(root)})
-    except (json.JSONDecodeError, EvidenceError, TypeError, AttributeError) as error:
-        result.status, result.detail = "malformed_evidence", str(error)[:300]
+    issues = _parse_evidence(gate, adapter, raw, root, result)
+    if issues is None:
         return result
 
     threshold = SEVERITIES.index(gate.get("fail_on_severity", "HIGH"))
