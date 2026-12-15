@@ -139,7 +139,7 @@ flowchart LR
 
 | When | Stage and gates | Where | Time |
 | --- | --- | --- | --- |
-| Every pull request | `pr`: G0–G3, G7, G10–G13, G15. No models, no GPU | GitHub-hosted runner | About 30 s to 3 min |
+| Every pull request | `pr`: G0–G3, G7, G10–G13, G15. No models, no GPU, except G13 (advisory, opt-in: a local or API model triages the labelled findings) | GitHub-hosted runner | About 30 s to 3 min |
 | Push to main, and weekly | `pr`, with G1 over the whole repository | GitHub-hosted runner | Minutes |
 | When you decide | `supply_chain` and `evaluation`: G6, G8, G9 | Your machine, through a runner that takes one job and is gone | Tens of minutes on a GPU |
 | Before a release | `release`: G14 | Your release job: `aisec.py run --stage release` (the reusable workflow does not run it yet; planned for 1.1) | Seconds |
