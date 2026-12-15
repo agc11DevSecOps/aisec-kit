@@ -9,6 +9,7 @@
   - The doctor's fix for a missing AgentDojo passes `agent_python` with `--var`, instead of writing a path on this machine into `.aisec/vars.json`.
   - Quick start: the evaluation runner install uses actions/runner 2.339.0 (SHA-256 from its release page).
   - G13: with no recall gap, `paired-eval.json` names no worse framing (it named the first framing).
+  - README limits: G9's reachable-goal check can fail on one goal in one run with an API model, and the gate then blocks with no attack succeeding.
   - README limits: the intent guard with a small local model sometimes withholds clean how-to documentation, and after cutting an injected line often withholds the whole page (fails closed).
   - aisec-guard: agentgateway waits 10 seconds for the guard by default, shorter than the guard needs with a real model to clean a suspicious result (17 to 39 seconds with qwen3:8b), so such results were denied instead of cleaned. The README explains `requestTimeout` and the demo config sets it.
   - Quick start: the `secrets: model_api_key:` lines a remote model API needs in the calling workflow, and the repository secret behind them (the third CI evaluation of the demo stopped there).
