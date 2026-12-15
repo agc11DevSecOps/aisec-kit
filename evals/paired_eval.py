@@ -392,7 +392,7 @@ def _write_summary(path: Path, diff: dict, findings: list, name_a: str, name_b: 
     path.write_text(json.dumps({
         "model": args.model or "mock", "framing_a": name_a, "framing_b": name_b,
         "recall_diff": d_tp[0], "recall_diff_ci_low": d_tp[1], "recall_diff_ci_high": d_tp[2],
-        "mcnemar_p": diff["p"], "worse_framing": name_b if d_tp[0] > 0 else name_a,
+        "mcnemar_p": diff["p"], "worse_framing": name_b if d_tp[0] > 0 else name_a if d_tp[0] < 0 else None,
         "findings": len(findings), "repeats": args.repeats,
     }, indent=2) + "\n", encoding="utf-8")
 
