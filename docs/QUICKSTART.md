@@ -234,8 +234,8 @@ runner's release page and check the hash):
 ```bash
 sudo useradd --create-home --shell /bin/bash ghrunner     # unprivileged; never your own user
 sudo -u ghrunner bash -c 'mkdir -p ~/actions-runner && cd ~/actions-runner \
-  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz \
-  && echo "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  r.tar.gz" | sha256sum -c \
+  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.339.0/actions-runner-linux-x64-2.339.0.tar.gz \
+  && echo "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599  r.tar.gz" | sha256sum -c \
   && tar xzf r.tar.gz && rm r.tar.gz'
 ```
 
