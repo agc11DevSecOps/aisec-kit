@@ -7,6 +7,7 @@
   - docs/REQUIREMENTS.md: the own-models walkthrough ended in `deny` when followed as written. Its metadata lacked licence, datasets and use cases, which the example policy requires (a complete AIBOM), and it did not say to put your publisher and model in the policy.
   - docs/QUICKSTART.md: an example release job for G14, which the README asked for and never showed.
   - The doctor's fix for a missing AgentDojo passes `agent_python` with `--var`, instead of writing a path on this machine into `.aisec/vars.json`.
+  - aisec-guard: agentgateway waits 10 seconds for the guard by default, shorter than the guard needs with a real model to clean a suspicious result (17 to 39 seconds with qwen3:8b), so such results were denied instead of cleaned. The README explains `requestTimeout` and the demo config sets it.
   - Quick start: the `secrets: model_api_key:` lines a remote model API needs in the calling workflow, and the repository secret behind them (the third CI evaluation of the demo stopped there).
   - README limits: the kit's classifier fingerprint can block with nothing changed (a benign question flipped in 3 of 7 runs, two of them in CI); record it only once every case scores the same over a few runs. Scoring each case several times is planned for 1.1.
 - Found in the end-to-end session:
