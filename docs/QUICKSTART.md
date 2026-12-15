@@ -209,8 +209,17 @@ jobs:
   ```
 
   A remote model API (for example G9's agent through an OpenAI-compatible endpoint, with
-  `"agent_api_url": "https://..."`) needs `secrets: model_api_key:`, and only ever synthetic
-  data or the data owner's written permission.
+  `"agent_api_url": "https://..."`) needs its key, and only ever synthetic data or the data
+  owner's written permission. Store the key as a repository secret
+  (`gh secret set AISEC_MODEL_API_KEY < ~/path/to/key-file`) and pass it in the `aisec` job,
+  under `with:` and at the same indentation:
+
+  ```yaml
+      secrets:
+        model_api_key: ${{ secrets.AISEC_MODEL_API_KEY }}
+  ```
+
+  Without it G9 reports MISSING with "AISEC_API_KEY is empty".
 
 ### The evaluation runner
 
