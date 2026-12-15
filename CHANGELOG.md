@@ -7,7 +7,7 @@
   - docs/REQUIREMENTS.md: the own-models walkthrough ended in `deny` when followed as written. Its metadata lacked licence, datasets and use cases, which the example policy requires (a complete AIBOM), and it did not say to put your publisher and model in the policy.
   - docs/QUICKSTART.md: an example release job for G14, which the README asked for and never showed.
   - The doctor's fix for a missing AgentDojo passes `agent_python` with `--var`, instead of writing a path on this machine into `.aisec/vars.json`.
-  - README limits: the kit's classifier fingerprint can block once on a borderline text with nothing changed.
+  - README limits: the kit's classifier fingerprint can block with nothing changed (a benign question flipped in 3 of 7 runs, two of them in CI); record it only once every case scores the same over a few runs. Scoring each case several times is planned for 1.1.
 - Found in the end-to-end session:
   - G3 reports N/A, not PASS, when the repository has no dependency manifest or lockfile at all: it had nothing to audit.
   - README step 4 says what a single maintainer can do, since GitHub does not let anyone approve their own pull request.
