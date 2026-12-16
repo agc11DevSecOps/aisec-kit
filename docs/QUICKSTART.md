@@ -167,11 +167,11 @@ permissions:
   contents: read
 jobs:
   aisec:
-    uses: agc11DevSecOps/aisec-kit/.github/workflows/aisec-kit.yml@10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # v1.0.0
+    uses: agc11DevSecOps/aisec-kit/.github/workflows/aisec-kit.yml@156fb15ce3bc65e1119d726c647c6cf40055cd56  # v1.0.1
     with:
       kit_repository: "agc11DevSecOps/aisec-kit"
       # kit_ref: the same commit SHA as in uses:, alone on its line (G1 accepts a pinned SHA only there)
-      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e
+      kit_ref: 156fb15ce3bc65e1119d726c647c6cf40055cd56
       run_evaluation: ${{ github.event_name == 'workflow_dispatch' }}
       requirements: "requirements.txt"
 ```
