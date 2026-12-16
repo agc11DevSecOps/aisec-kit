@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.1 (2026-12-05)
+## 1.0.1 (2026-12-16)
 
-- Found in the second end-to-end session:
+- Found in the second end-to-end session (14 and 16 December):
   - A step that fail-fast does not run (`not_run`) removes whatever an earlier run left at its evidence path, as a skipped step already did. Its gate judged that old evidence as this run's: in the session, a guardrail regression that never ran showed PASS.
   - docs/REQUIREMENTS.md: the own-models walkthrough ended in `deny` when followed as written. Its metadata lacked licence, datasets and use cases, which the example policy requires (a complete AIBOM), and it did not say to put your publisher and model in the policy.
   - docs/QUICKSTART.md: an example release job for G14, which the README asked for and never showed.
