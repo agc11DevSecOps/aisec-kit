@@ -34,7 +34,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mcp_guard import CONFIG_NAMES, SKIP_DIRS  # same discovery of client configs
+from mcp_guard import is_mcp_config, server_url  # same discovery of client configs
 
 LOOPBACK_HOST = re.compile(r"^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)(:\d+)?$", re.IGNORECASE)
 LOOPBACK_URL = re.compile(r"^https?://(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(/|$)", re.IGNORECASE)
@@ -197,9 +197,7 @@ def check_clients(root: Path, gateway_url: str, bypass: dict[str, str]) -> tuple
     target = gateway_url.rstrip("/").lower()
     for path in sorted(root.rglob("*.json")):
         rel = path.relative_to(root)
-        if set(rel.parts) & SKIP_DIRS:
-            continue
-        if path.name not in CONFIG_NAMES and not rel.as_posix().endswith((".cursor/mcp.json", ".vscode/mcp.json")):
+        if not is_mcp_config(path, rel):
             continue
         scanned.append(rel.as_posix())
         try:
@@ -210,7 +208,7 @@ def check_clients(root: Path, gateway_url: str, bypass: dict[str, str]) -> tuple
         for name, entry in entries.items() if isinstance(entries, dict) else []:
             if not isinstance(entry, dict) or name in bypass:
                 continue
-            url = str(entry.get("url") or "").rstrip("/").lower()
+            url = str(server_url(entry) or "").rstrip("/").lower()
             if url != target:
                 how = f"URL {url}" if url else f"command {entry.get('command')!r}"
                 findings.append(_finding("agent-bypasses-gateway", "HIGH", f"{rel.as_posix()}:{name}",

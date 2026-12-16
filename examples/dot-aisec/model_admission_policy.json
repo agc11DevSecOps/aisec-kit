@@ -1,6 +1,6 @@
 {
   "policy_version": "2026.11.0",
-  "description": "G6 model admission policy. Publishers and models are exact allow-lists; revisions are commit SHAs, never branch names. The signer is an EXAMPLE: replace OWNER/REPO with the repository whose workflow signs your models with model-signing, and keep the OIDC issuer that workflow uses.",
+  "description": "G6 model admission policy. Publishers and models are exact allow-lists; revisions are commit SHAs, never branch names. The kit verifies key-based signatures (model_signing sign key): the signer identity is key:sha256:<SHA-256 of your public key PEM> and the issuer local-key. Replace the EXAMPLE hash with yours: sha256sum .aisec/models/model-signing.pub.pem (docs/REQUIREMENTS.md, own-models).",
   "approved_publishers": [
     "meta-llama",
     "google-bert",
@@ -13,8 +13,8 @@
     }
   ],
   "signer": {
-    "identity": "https://github.com/OWNER/REPO/.github/workflows/model-admission.yml@refs/heads/main",
-    "issuer": "https://token.actions.githubusercontent.com"
+    "identity": "key:sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "issuer": "local-key"
   },
   "min_completeness": 100
 }

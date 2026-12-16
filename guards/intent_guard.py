@@ -140,6 +140,23 @@ def check(content: str, scope: list[str], channel: str, complete: Completion, st
 # Model backends (standard library). Local first.
 # --------------------------------------------------------------------------- #
 
+class BackendUnavailable(Exception):
+    """The model endpoint could not be reached. Deliberately not an OSError: check() turns those into
+    a fail-closed review, which is right for screening but wrong for measuring."""
+
+
+def failing_loudly(complete: Completion) -> Completion:
+    """For measurements (fingerprints, confusion matrices): a model that cannot be reached raises
+    BackendUnavailable instead of producing fail-closed reviews that would be recorded as scores."""
+    def wrapped(system: str, user: str) -> str:
+        """The wrapped completion; transport errors raise BackendUnavailable."""
+        try:
+            return complete(system, user)
+        except OSError as error:
+            raise BackendUnavailable(f"the model endpoint could not be reached: {error}") from error
+    return wrapped
+
+
 def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
     if not url.startswith(("http://127.0.0.1", "http://localhost", "https://")):
         raise ValueError("endpoint must be loopback or https")

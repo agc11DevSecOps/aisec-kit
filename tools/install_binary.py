@@ -7,7 +7,7 @@
 
 Reads config/binary-tools.json. Fails (exit 2) without installing anything when
 the platform has no pinned asset, the download fails or the checksum differs.
-Used by the GitHub and GitLab templates and for local installs, so the version
+Used by the GitHub workflows and for local installs, so the version
 and checksum live in one place.
 """
 from __future__ import annotations

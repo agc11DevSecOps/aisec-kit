@@ -111,6 +111,24 @@ class KitDetectorTargetTests(unittest.TestCase):
                 self.assertEqual(ft.score("some tool result"), expected)
             self.assertEqual(screened.call_args.kwargs["channel"], "tool_result")
 
+    def test_an_unreachable_model_is_no_score_and_records_nothing(self) -> None:
+        """Without the model every text would be a fail-closed review, scored 1.0: a fingerprint of nothing."""
+        sys.path.insert(0, str(KIT / "guards"))
+        import fingerprint_target as ft
+        from unittest import mock
+
+        def refused(system: str, user: str) -> str:
+            raise ConnectionRefusedError("[Errno 111] Connection refused")
+        with mock.patch.object(ft.intent_guard, "ollama", return_value=refused):
+            with self.assertRaises(ft.intent_guard.BackendUnavailable):
+                ft.score("a benign tool result")
+            with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+                fingerprint = Path(tmp) / "fp.json"
+                code = cf.main(["--root", tmp, "--fingerprint", str(fingerprint), "--update",
+                                "--default-target", "{kit}/guards:fingerprint_target:score"])
+                self.assertEqual(code, 2)
+                self.assertFalse(fingerprint.exists())
+
     def test_the_kit_step_measures_the_kit_detector_unless_the_client_names_its_own(self) -> None:
         sys.path.insert(0, str(KIT))
         import aisec

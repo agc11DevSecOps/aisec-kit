@@ -168,6 +168,7 @@ class VerdictTests(unittest.TestCase):
         report, summary = self.analyze(b_misses_true_positives=False)
         self.assertIn("no sufficient evidence of a difference", report)
         self.assertIn("does not prove there is none", report)
+        self.assertIsNone(summary["worse_framing"], "no gap names no worse framing")
         self.assertEqual((summary["recall_diff"], summary["mcnemar_p"]), (0.0, 1.0))
 
     def test_the_g13_gate_reads_the_summary_and_only_ever_advises(self) -> None:

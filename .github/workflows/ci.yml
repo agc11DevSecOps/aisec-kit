@@ -5,7 +5,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]   # develop gets the full run too: changes are proven there before main
   schedule:
     - cron: "41 6 * * 1"   # weekly: new advisories for the kit's own locks (G3) and actions
   workflow_dispatch:
@@ -138,6 +138,8 @@ jobs:
         image: ollama/ollama@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4  # 0.40.19
         ports:
           - 127.0.0.1:11434:11434
+        env:
+          OLLAMA_NO_CLOUD: "1"   # local only, as the kit asks of a client's evaluation host
     env:
       MODEL: qwen2.5:0.5b
     steps:
@@ -159,7 +161,9 @@ jobs:
           set -euo pipefail
           for _ in $(seq 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           curl -sf http://127.0.0.1:11434/api/pull -d "{\"model\": \"$MODEL\", \"stream\": false}"
-      - name: Evaluation stage on a fresh client repository
+      # A 0.5B model is expected to fail G8: aisec exits 1 and the decision says "blocked".
+      # The job is green when G8 was judged on real evidence, which is what proves the path.
+      - name: "Client path: G8 judged on real evidence (a tiny model is expected to be blocked)"
         run: |
           set -euo pipefail
           client="$RUNNER_TEMP/client"
@@ -171,6 +175,7 @@ jobs:
           echo "aisec exit status $? (1 is expected: a tiny model fails the corpus)"
           set -e
           python tools/check_client_path.py "$client/reports/aisec/report-evaluation.json" G8-guardrail-regression
+          echo "This job checks the path, not the model: G8 blocking a 0.5B model is the expected result." >> "$GITHUB_STEP_SUMMARY"
 
   first-run:
     # What a new user does, on every platform the kit supports: bootstrap from nothing,

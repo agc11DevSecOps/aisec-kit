@@ -23,7 +23,7 @@ The kit has three layers. Only the first is required.
 | `pr` | Hosted runner, every pull request; the pre-commit hook | G0 CI configuration · G1 secrets · G2 SAST (Opengrep, Bandit) · G3 dependencies · G7 reviewed prompts and skills · G10 Rule of Two · G11 agents in CI · G12 MCP configuration · G15 MCP gateway · G13 LLM reliability (advisory) |
 | `supply_chain` | Ephemeral runner | G6 model scan and admission (scan, signature, provenance) |
 | `evaluation` | Ephemeral runner, never on pull requests; the reusable workflow runs `supply_chain` first | G8 guardrail regression and classifier fingerprint · G9 agent security (AgentDojo, agent local by default) |
-| `release` | Hosted runner | G14 deep reviews up to date |
+| `release` | The client's release job (`aisec.py run --stage release`); the reusable workflow does not run it yet (1.1) | G14 deep reviews up to date |
 
 The CI is the authority: it runs on GitHub-hosted Linux whatever the developers use, and a
 required check stops a merge whatever happened on a laptop. The hook only moves the same
@@ -48,7 +48,7 @@ flowchart LR
   subgraph DEV["Developer machine (Linux, macOS or WSL2; any editor or coding agent)"]
     hook["pre-commit hook<br/>doctor, PR gates"]
   end
-  subgraph CI["CI (GitHub Actions; GitLab and Jenkins through the same CLI)"]
+  subgraph CI["CI (GitHub Actions)"]
     repo["Repositories<br/>kit, client"]
     hosted["Hosted runner<br/>one VM per job"]
     secrets["CI secrets"]
@@ -103,9 +103,9 @@ client repository, where clean code must pass and a planted synthetic key must b
 
 | CI system | State |
 | --- | --- |
-| GitHub Actions | Reusable workflow, pinned by commit SHA; proven from a separate consumer repository against a private kit |
-| GitLab CI | `aisec.py run --stage pr` in a job; a template comes with 1.1, once proven on a real runner |
-| Jenkins or any other | `aisec.py run --stage pr` and the exit code (0 pass, 1 block, 2 configuration) are the whole interface; no template yet |
+| GitHub Actions | Reusable workflow, pinned by commit SHA; proven from separate consumer repositories against the public kit |
+| GitLab CI | Planned for 1.1: a template, once proven on a real runner |
+| Jenkins | Planned for 1.1, once proven on a real runner |
 
 ## 5. Editors and coding agents
 
@@ -117,7 +117,7 @@ Codex, Aider or any other.
 | --- | --- |
 | A coding agent commits code | The pre-commit hook runs for any commit, by a person or by an agent |
 | An agent skips the hook (`--no-verify`) | The CI runs the same gates; make it a required check |
-| The repository's MCP client configuration | G12 reviews `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`, `mcp_config.json` and `mcp_settings.json`: unpinned packages, plain HTTP, inline secrets, servers not on the allowlist |
+| The repository's MCP client configuration | G12 reviews `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.gemini/settings.json`, `.qwen/settings.json`, `claude_desktop_config.json`, `mcp_config.json`, `mcp_settings.json` and `cline_mcp_settings.json`: unpinned packages (also behind `cmd /c`, `bash -c` or `env`), plain HTTP (`url`, `serverUrl`, `httpUrl`), secrets in env, headers or arguments, servers not on the allowlist |
 | Coding agents running inside CI | G11 recognises agent actions and CLIs (Claude Code, Codex, Gemini CLI, Copilot, OpenHands, Aider, opencode, cursor-agent, goose, amp) and blocks untrusted input combined with secrets or write tokens |
 | The agents' path to tools at runtime | G15: an editor that accepts an MCP server by URL can point at agentgateway's `:3000` instead of reaching the servers directly |
 
@@ -311,4 +311,4 @@ product; it is one concrete instance of section 3.
 | Model endpoint | Ollama on loopback with qwen3:8b as the reviewer, and Prompt Guard as the classifier |
 | Hardware | A laptop GPU; the operator caps its clock during long evaluations to keep it below 85 °C, which only trades speed for temperature |
 | Remote model API | OpenCode Console (zero retention), for G9 with synthetic AgentDojo data only |
-| CI | GitHub Actions on private repositories: `aisec-kit`, a consumer demo and the author's lab |
+| CI | GitHub Actions: the public `aisec-kit` and `aisec-consumer-demo`, and the author's private lab |

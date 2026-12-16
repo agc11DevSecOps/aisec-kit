@@ -26,4 +26,8 @@ docstrings (100%), complexity per function (at most 15) and lint (ruff, 0) on th
 (install `requirements-dev-lock.txt` first). CI runs the same check on every pull request and fails
 when a change lowers any of them.
 
+Branches: open pull requests against `develop`. Every change is proven there, by the full CI run
+that a push to `develop` starts, before `develop` is merged into `main` and released. `main` only
+receives `develop` (and urgent security fixes), and every release is a signed tag on `main`.
+
 Security problems: see SECURITY.md, not the issue tracker.

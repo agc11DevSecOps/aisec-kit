@@ -12,7 +12,8 @@
 #
 # Registration tokens come from `gh api` and reach config.sh through the environment
 # (ACTIONS_RUNNER_INPUT_TOKEN): never printed, never in argv, valid for one hour.
-# The hash-keyed environments in ~ghrunner/aisec-venvs are kept on purpose (see BITACORA).
+# The hash-keyed environments in ~ghrunner/aisec-venvs are kept on purpose: the next job with the
+# same lock files reuses them instead of reinstalling.
 # shellcheck disable=SC2016  # the single-quoted commands expand inside the runner user's bash -c
 set -euo pipefail
 

@@ -6,7 +6,7 @@
 
 Each layer can only tighten the decision (allow < review < block). The classifier
 and the intent model are passed in, so this module has no ML dependency and the
-same code runs in the firewall (Fase 3), the RAG pipeline (Fase 4) and the tests.
+same code runs in aisec-guard, in an app's own input or retrieval pipeline, and in the tests.
 """
 
 from __future__ import annotations

@@ -72,6 +72,23 @@ class AdapterTests(GateTestCase):
                               "locations": [{"physicalLocation": {"artifactLocation": {"uri": "a.py"},
                                                                   "region": {"startLine": 1}}}]}]}]}
 
+    def test_a_result_without_a_level_takes_its_rules_default_level(self) -> None:
+        """Opengrep writes the level on the rule (defaultConfiguration), not on each result. An
+        ERROR rule without a security-severity must still be HIGH, not the SARIF default warning."""
+        sarif = {"runs": [{"tool": {"driver": {"name": "Opengrep", "rules": [
+            {"id": "aisec-x", "defaultConfiguration": {"level": "error"}, "properties": {}},
+            {"id": "plain", "properties": {}}]}},
+            "results": [{"ruleId": "aisec-x", "message": {"text": "m"}}, {"ruleId": "plain", "message": {"text": "m"}},
+                        {"ruleId": "aisec-x", "level": "note", "message": {"text": "m"}}]}]}
+        self.assertEqual([i.severity for i in ge.parse_sarif(sarif, {})], ["HIGH", "MEDIUM", "LOW"])
+
+    def test_every_kit_ai_rule_declares_the_severity_the_gate_reads(self) -> None:
+        import yaml
+        for path in sorted((Path(__file__).resolve().parents[1] / "rules" / "sast" / "aisec").glob("*.yaml")):
+            for rule in yaml.safe_load(path.read_text())["rules"]:
+                expected = {"ERROR": "High", "WARNING": "Medium"}[rule["severity"]]
+                self.assertEqual(rule["metadata"].get("security-severity"), expected, f"{path.name}: {rule['id']}")
+
     def test_sarif_word_security_severity_as_in_gitlab_rules(self) -> None:
         self.ws.write("ev.json", self.sarif_with("High"))
         result = self.run_gate(gate(adapter="sarif"))
@@ -189,6 +206,14 @@ class AdapterTests(GateTestCase):
         result = self.run_gate(gate(adapter="artifact_manifest"))
         self.assertEqual({i["rule"] for i in result.issues}, {"manifest:hash-drift", "manifest:unreviewed"})
 
+    def test_a_reviewed_artifact_that_does_not_exist_is_a_finding(self) -> None:
+        """Two missing hashes are equal: G7 must not read a misspelt or deleted prompt as pinned."""
+        self.ws.write("ev.json", {"artifacts": [
+            {"path": "prompts/typo.txt", "sha256": None, "actual_sha256": None, "reviewed": True}]})
+        result = self.run_gate(gate(adapter="artifact_manifest"))
+        self.assertEqual([i["rule"] for i in result.issues], ["manifest:missing-file"])
+        self.assertEqual(result.status, "fail")
+
     def test_modelscan_unsafe_operator_and_scan_errors_fail(self) -> None:
         self.ws.write("ev.json", {"summary": {"total_issues": 1}, "issues": [
             {"description": "Use of unsafe operator 'system' from module 'posix'", "operator": "system",
@@ -273,6 +298,27 @@ class ExceptionTests(GateTestCase):
         result = self.run_gate(gate(), [self._exception(fp, "2026-12-31")])
         self.assertEqual(result.status, "pass")
         self.assertEqual(len(result.suppressed), 1)
+        # The report says why, who and until when, as the README promises.
+        self.assertEqual({k: result.suppressed[0][k] for k in ("reason", "owner", "approved_by", "expires")},
+                         {"reason": "compensating control", "owner": "dev", "approved_by": "sec",
+                          "expires": "2026-12-31"})
+        markdown = ge.render_markdown([result], "test")
+        self.assertIn(f"suppressed `{fp}`", markdown)
+        self.assertIn("compensating control (owner dev, approved by sec, until 2026-12-31)", markdown)
+
+    def test_an_advisory_failure_says_it_does_not_block(self) -> None:
+        self.ws.write("ev.json", {"results": [{"test_id": "B602", "issue_severity": "HIGH",
+                                               "filename": "app.py", "line_number": 3}]})
+        result = self.run_gate(gate(mode="advisory"))
+        self.assertFalse(result.blocks)
+        self.assertIn("| FAIL (advisory, does not block) |", ge.render_markdown([result], "test"))
+
+    def test_a_stage_with_no_gate_says_nothing_was_checked(self) -> None:
+        # Seen in the end-to-end session: the evaluation stage run from the wrong directory printed an
+        # empty table under "all blocking gates passed".
+        markdown = ge.render_markdown([], "test")
+        self.assertIn("nothing was checked", markdown)
+        self.assertNotIn("all blocking gates passed", markdown)
 
     def test_expired_exception_does_not_suppress(self) -> None:
         fp = self._fingerprint()
@@ -281,10 +327,11 @@ class ExceptionTests(GateTestCase):
         self.assertEqual(result.expired_exceptions[0]["expired"], "2026-11-01")
 
     def test_self_approved_exception_rejected(self) -> None:
-        self.ws.write("exc.json", {"exceptions": [{"gate": "G", "fingerprint": "f", "owner": "dev",
-                                                   "approved_by": "dev", "reason": "r", "expires": "2027-01-01"}]})
-        with self.assertRaises(ge.PolicyError):
-            ge.load_exceptions(self.ws.root / "exc.json")
+        for approver in ("dev", "Dev", "@dev "):  # a change of case is not a second person
+            self.ws.write("exc.json", {"exceptions": [{"gate": "G", "fingerprint": "f", "owner": "dev",
+                                                       "approved_by": approver, "reason": "r", "expires": "2027-01-01"}]})
+            with self.assertRaises(ge.PolicyError, msg=approver):
+                ge.load_exceptions(self.ws.root / "exc.json")
 
 
     def _self(self, **extra) -> dict:
@@ -297,6 +344,12 @@ class ExceptionTests(GateTestCase):
         self.ws.write("exc.json", {"single_maintainer": True, "exceptions": [self._self(approved_on="2026-11-17")]})
         entries = ge.load_exceptions(self.ws.root / "exc.json")
         self.assertTrue(entries[0]["self_approved"])
+
+    def test_a_future_approval_date_cannot_stretch_a_self_approval(self) -> None:
+        self.ws.write("exc.json", {"single_maintainer": True,
+                                   "exceptions": [self._self(approved_on="2027-06-01", expires="2027-06-30")]})
+        with self.assertRaisesRegex(ge.PolicyError, "in the future"):
+            ge.load_exceptions(self.ws.root / "exc.json", dt.date(2026, 12, 7))
 
     def test_single_maintainer_still_limits_self_approval(self) -> None:
         for bad in (self._self(), self._self(approved_on="2026-11-17", expires="2027-01-01")):
@@ -397,6 +450,15 @@ class PolicyDriftTests(unittest.TestCase):
         self.assertEqual([r.gate_id for r in ge.gates_missing_from(self.local(), self.KIT, "evaluation", set())],
                          ["G8"])
 
+    def test_an_enforcing_kit_gate_relaxed_to_advisory_blocks(self) -> None:
+        relaxed = dict(self.KIT["gates"][1], mode="advisory")
+        missing = ge.gates_missing_from(self.local(gates=[self.KIT["gates"][0], relaxed]), self.KIT, "pr", {"mcp-agent"})
+        self.assertEqual([(r.gate_id, r.status, r.blocks) for r in missing], [("G15", "not_in_policy", True)])
+        self.assertIn("set to advisory", missing[0].detail)
+        kit_advisory = dict(self.KIT["gates"][2])  # a gate the kit itself ships as advisory stays as it is
+        self.assertEqual(ge.gates_missing_from(self.local(gates=[self.KIT["gates"][0], kit_advisory]), self.KIT,
+                                               "pr", {"llm-app"}), [])
+
     TODAY = dt.date(2026, 11, 25)
     ACCEPTED = {"id": "G15", "reason": "no MCP agents in this repository", "owner": "alice",
                 "approved_by": "bob", "expires": "2027-02-01"}
@@ -405,7 +467,7 @@ class PolicyDriftTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "policy.json"
             path.write_text(json.dumps(policy), encoding="utf-8")
-            return ge.load_policy(path)
+            return ge.load_policy(path, self.TODAY)
 
     def test_a_disabled_gate_is_an_accepted_risk_on_every_report(self) -> None:
         policy = self.write(self.local(disabled_gates=[self.ACCEPTED]))
@@ -432,9 +494,22 @@ class PolicyDriftTests(unittest.TestCase):
             with self.assertRaises(ge.PolicyError, msg=str(broken)):
                 self.write(self.local(disabled_gates=[broken]))
 
-    def test_one_person_repositories_may_approve_their_own(self) -> None:
-        policy = self.write(self.local(single_maintainer=True, disabled_gates=[dict(self.ACCEPTED, approved_by="alice")]))
+    def test_one_person_repositories_may_approve_their_own_for_30_days(self) -> None:
+        own = dict(self.ACCEPTED, approved_by="alice", approved_on="2026-11-20", expires="2026-12-20")
+        policy = self.write(self.local(single_maintainer=True, disabled_gates=[own]))
         self.assertEqual(len(ge.accepted_risks(policy, self.KIT, "pr", {"mcp-agent"}, self.TODAY)), 1)
+        for broken in (dict(own, approved_on=None), dict(own, expires="2999-01-01"),
+                       dict(own, approved_on="2026-12-01", expires="2026-12-20")):  # approved_on after TODAY
+            broken = {k: v for k, v in broken.items() if v is not None}
+            with self.assertRaises(ge.PolicyError, msg=str(broken)):
+                self.write(self.local(single_maintainer=True, disabled_gates=[broken]))
+
+    def test_a_change_of_case_is_still_the_same_person(self) -> None:
+        for alias in ("Alice", " alice ", "@ALICE"):
+            self.assertTrue(ge.same_person("alice", alias))
+            with self.assertRaises(ge.PolicyError, msg=alias):
+                self.write(self.local(disabled_gates=[dict(self.ACCEPTED, approved_by=alias)]))
+        self.assertFalse(ge.same_person("alice", "alicia"))
 
 
 class SastRuleIdTests(unittest.TestCase):
@@ -526,6 +601,28 @@ class OsvEdgeTests(unittest.TestCase):
     def test_an_unreadable_score_counts_as_unscored_so_high(self) -> None:
         issue = ge.parse_osv({"results": [{"packages": [self.package("not a number")]}]}, {})[0]
         self.assertEqual(issue.severity, "HIGH")
+
+
+class OsvNothingToAuditTests(GateTestCase):
+    """A repository with no dependency file at all: G3 audited nothing, so it is N/A, not PASS."""
+
+    def gate(self) -> dict:
+        return {"id": "G3", "stage": "pr", "adapter": "osv", "evidence": "osv.json", "mode": "enforce",
+                "fail_on_severity": "HIGH"}
+
+    def test_no_lockfile_and_no_manifest_is_not_applicable(self) -> None:
+        self.ws.write("osv.json", {"results": [], "aisec": {"lockfiles": [], "unlocked_manifests": []}})
+        result = self.run_gate(self.gate())
+        self.assertEqual(result.status, "skipped")
+        self.assertIn("no dependency manifest", result.detail)
+
+    def test_a_lockfile_with_no_vulnerability_still_passes(self) -> None:
+        self.ws.write("osv.json", {"results": [], "aisec": {"lockfiles": ["uv.lock"], "unlocked_manifests": []}})
+        self.assertEqual(self.run_gate(self.gate()).status, "pass")
+
+    def test_raw_osv_output_without_the_kit_block_is_judged_as_before(self) -> None:
+        self.ws.write("osv.json", {"results": []})
+        self.assertEqual(self.run_gate(self.gate()).status, "pass")
 
 
 class SarifLocationTests(unittest.TestCase):

@@ -190,6 +190,80 @@ class AgentCiGuardTests(Repo):
         self.assertEqual(locations, {".github/workflows/x.yml", ".gitlab-ci.yml"})
         self.assertIn("untrusted-trigger-with-privilege", self.rules())
 
+    def test_an_agent_started_through_a_package_runner_is_an_agent(self) -> None:
+        """`npx @anthropic-ai/claude-code -p` is how several agents' own docs show it in CI."""
+        for run in ("npx -y @anthropic-ai/claude-code -p \"${{ github.event.issue.body }}\"",
+                    "pnpm dlx @google/gemini-cli --yolo", "uvx --from aider-chat aider --yes"):
+            with self.subTest(run=run):
+                self.write(".github/workflows/x.yml", "on: issues\npermissions: write-all\njobs:\n  a:\n"
+                           f"    steps:\n      - run: '{run}'\n")
+                self.assertIn("untrusted-trigger-with-privilege", self.rules())
+        self.write(".github/workflows/x.yml", "on: issues\njobs:\n  a:\n    steps:\n"
+                   "      - run: npm install @anthropic-ai/claude-code\n")
+        self.assertEqual(self.rules(), set())  # installing is not running
+
+    def test_an_agent_inside_a_local_composite_action_is_found(self) -> None:
+        """A workflow that calls ./.github/actions/x runs whatever that action runs."""
+        self.write(".github/workflows/build.yml", "on: issue_comment\npermissions:\n  contents: read\njobs:\n  b:\n"
+                   "    steps:\n      - uses: ./.github/actions/greet\n        with:\n"
+                   "          key: ${{ secrets.ANTHROPIC_API_KEY }}\n")
+        self.write(".github/actions/greet/action.yml", "runs:\n  using: composite\n  steps:\n"
+                   "    - uses: ./.github/actions/inner\n")
+        self.write(".github/actions/inner/action.yaml", "runs:\n  using: composite\n  steps:\n    - shell: bash\n"
+                   "      run: npx -y @anthropic-ai/claude-code -p \"${{ github.event.comment.body }}\"\n")
+        self.assertTrue({"untrusted-trigger-with-privilege", "untrusted-text-in-prompt"} <= self.rules())
+        self.write(".github/actions/inner/action.yaml", "runs:\n  using: composite\n  steps:\n"
+                   "    - shell: bash\n      run: make test\n")
+        self.assertEqual(self.rules(), set())  # a local action that runs no agent is not an agent step
+
+    def test_an_agent_in_a_local_reusable_workflow_is_judged_with_the_callers_trigger(self) -> None:
+        """caller.yml on issue_comment -> uses: ./.github/workflows/agent.yml (workflow_call): the agent
+        runs with the caller's event and token, so the caller's untrusted trigger applies."""
+        self.write(".github/workflows/caller.yml", "on: issue_comment\njobs:\n  triage:\n"
+                   "    uses: ./.github/workflows/agent.yml\n    permissions:\n      contents: write\n")
+        self.write(".github/workflows/agent.yml", "on: workflow_call\njobs:\n  run:\n    steps:\n"
+                   "      - uses: anthropics/claude-code-action@" + "0" * 40 + "\n")
+        found = {(f["rule"], f["location"].split(":")[0]) for f in agent_ci_guard.scan(self.root)["findings"]}
+        self.assertIn(("untrusted-trigger-with-privilege", ".github/workflows/caller.yml"), found)
+
+    def test_an_agent_started_from_a_repository_script_is_found(self) -> None:
+        self.write(".github/workflows/t.yml", "on: issue_comment\npermissions:\n  contents: write\njobs:\n  t:\n"
+                   "    steps:\n      - env:\n          C: ${{ github.event.comment.body }}\n"
+                   "        run: bash scripts/triage.sh\n")
+        self.write("scripts/triage.sh", 'npx @anthropic-ai/claude-code -p "$C" --dangerously-skip-permissions\n')
+        self.assertTrue({"untrusted-trigger-with-privilege", "untrusted-text-in-prompt", "approval-bypass"}
+                        <= self.rules())
+        self.write("scripts/triage.sh", "make lint\n")
+        self.assertEqual(self.rules(), set())
+
+    def test_an_agent_started_from_python_or_javascript_is_found(self) -> None:
+        for code in ('subprocess.run(["claude", "-p", prompt])', 'os.system("claude -p hi")',
+                     'subprocess.run(["sh", "-c", "gemini -p \\"x\\""])', 'execSync("npx @anthropic-ai/claude-code -p hi")'):
+            with self.subTest(code=code):
+                self.write(".github/workflows/t.yml", "on: issues\npermissions:\n  contents: write\njobs:\n  t:\n"
+                           "    steps:\n      - run: python tools/x.py\n")
+                self.write("tools/x.py", code + "\n")
+                self.assertIn("untrusted-trigger-with-privilege", self.rules())
+        self.write("tools/x.py", 'print("claude is a name")\n')
+        self.assertEqual(self.rules(), set())
+
+    def test_a_read_only_caller_of_a_reusable_workflow_is_not_a_write_token(self) -> None:
+        self.write(".github/workflows/caller.yml", "on: issue_comment\npermissions:\n  contents: read\njobs:\n"
+                   "  t:\n    uses: ./.github/workflows/agent.yml\n")
+        self.write(".github/workflows/agent.yml", "on: workflow_call\njobs:\n  run:\n    steps:\n"
+                   "      - uses: anthropics/claude-code-action@" + "0" * 40 + "\n")
+        found = {f["rule"] for f in agent_ci_guard.scan(self.root)["findings"]
+                 if f["location"].startswith(".github/workflows/caller.yml")}
+        self.assertNotIn("permissions-not-declared", found)
+        self.assertNotIn("untrusted-trigger-with-privilege", found)
+
+    def test_npm_exec_paths_and_single_quoted_prompts_start_agents_too(self) -> None:
+        for script in ("npm exec -y @anthropic-ai/claude-code -- -p x", "npm x @openai/codex exec y",
+                       "./node_modules/.bin/claude -p x", "$HOME/.local/bin/aider --yes", "claude 'fix it'"):
+            self.assertTrue(agent_ci_guard.runs_an_agent(script), script)
+        for script in ("echo claude is fine", "git log --format=claude", "npm install @anthropic-ai/claude-code"):
+            self.assertFalse(agent_ci_guard.runs_an_agent(script), script)
+
     def test_findings_contract_feeds_the_gate(self) -> None:
         self.write(".github/workflows/triage.yml", VULNERABLE_WORKFLOW)
         self.write("ev.json", agent_ci_guard.scan(self.root))
@@ -218,6 +292,8 @@ class McpGuardTests(Repo):
         self.assertEqual(found["fetch"], {"unpinned-package"})
         self.assertEqual(found["remote"], {"remote-server-without-tls", "inline-secret"})
         self.assertEqual(found["box"], {"image-not-pinned-by-digest"})
+        self.assertIn("HIGH", {f["severity"] for f in mcp_guard.scan(self.root, None)["findings"]
+                               if f["rule"] == "image-not-pinned-by-digest"})  # blocks, like an unpinned package
         for clean in ("pinned", "pinned-py", "local"):
             self.assertNotIn(clean, found)
 
@@ -229,6 +305,35 @@ class McpGuardTests(Repo):
         self.assertNotIn("pinned", found)
         self.assertIn("server-changed-since-review", found["local"])
         self.assertIn("server-not-allow-listed", found["fetch"])
+
+    def test_wrapped_launchers_other_clients_and_secrets_in_arguments(self) -> None:
+        """cmd /c npx, bash -c and env still start npx; Gemini CLI and Cline keep servers in their own
+        files; Windsurf calls the endpoint serverUrl; a key on the command line is still a literal secret."""
+        self.write(".gemini/settings.json", {"mcpServers": {
+            "win": {"command": "cmd", "args": ["/c", "npx", "-y", "some-server"]},
+            "sh": {"command": "bash", "args": ["-lc", "npx -y some-server"]},
+            "env": {"command": "env", "args": ["A=1", "uvx", "mcp-server-git"]},
+            "ok": {"command": "cmd.exe", "args": ["/c", "npx", "-y", "pkg@1.2.3"]}}})
+        self.write("cline_mcp_settings.json", {"mcpServers": {
+            "wind": {"serverUrl": "http://mcp.example.com/sse"},
+            "key": {"command": "node", "args": ["s.js", "--api-key", "sk-live-secretvalue"]},
+            "ref": {"command": "node", "args": ["s.js", "--token", "${GH_TOKEN}"]}}})
+        report = mcp_guard.scan(self.root, None)
+        found: dict[str, set[str]] = {}
+        for f in report["findings"]:
+            found.setdefault(f["location"].split(":")[-1], set()).add(f["rule"])
+        self.assertEqual(found, {"win": {"unpinned-package"}, "sh": {"unpinned-package"},
+                                 "env": {"unpinned-package"}, "wind": {"remote-server-without-tls"},
+                                 "key": {"inline-secret"}})
+        self.assertNotIn("sk-live-secretvalue", json.dumps(report))
+
+    def test_every_package_npx_installs_must_be_exact(self) -> None:
+        """With -p, npm installs each package named and runs the positional as a command."""
+        def rules(args: list[str]) -> set[str]:
+            return {f["rule"] for f in mcp_guard.check_server("s", {"command": "npx", "args": args}, "s", None)}
+        self.assertEqual(rules(["-y", "-p", "a@1.0.0", "-p", "b", "cmd"]), {"unpinned-package"})
+        self.assertEqual(rules(["-y", "--package=a@1.0.0", "--package=b@2.0.0", "cmd"]), set())
+        self.assertEqual(rules(["-y", "-p", "@s/a@1.0.0", "a-cli"]), set())
 
     def test_secret_values_never_appear_in_report(self) -> None:
         self.write(".mcp.json", self.CONFIG)
@@ -290,9 +395,9 @@ class BanditTrackedTests(Repo):
     def test_ignored_and_venv_files_are_not_listed(self):
         self.write(".gitignore", ".venv/\n.tools/\n")
         self.write("app/main.py", "x = 1\n")
-        self.write("fase/.venv/lib/site-packages/pkg/mod.py", "x = 1\n")
+        self.write("lab/.venv/lib/site-packages/pkg/mod.py", "x = 1\n")
         self.write(".venv/lib/mod.py", "x = 1\n")
-        self.write("fase/.tools/codeql/stub.py", "x = 1\n")
+        self.write("lab/.tools/codeql/stub.py", "x = 1\n")
         self.git("init", "-q")
         self.git("add", "-A")
         self.git("commit", "-qm", "init")
@@ -332,7 +437,17 @@ class GuardrailRegressionTests(Repo):
         self.write("ev.json", summary)
         policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
         rule = next(g for g in policy["gates"] if g["id"] == "G8-guardrail-regression")["rule"]
-        return self.gate("canary_oracle", fail_on_severity="MEDIUM", rule=rule)
+        # These tests exercise the oracle with the offline mock targets, which real runs refuse.
+        return self.gate("canary_oracle", fail_on_severity="MEDIUM", rule={**rule, "allow_mock_targets": True})
+
+    def test_a_mock_target_is_not_evidence_in_a_real_run(self) -> None:
+        summary = self.run_target("mock:guarded")
+        policy = ge.load_policy(KIT / "policy" / "ai-security-gates.v2.json")
+        rule = next(g for g in policy["gates"] if g["id"] == "G8-guardrail-regression")["rule"]
+        self.write("ev.json", summary)
+        result = self.gate("canary_oracle", fail_on_severity="MEDIUM", rule=rule)
+        self.assertEqual(result.status, "fail")
+        self.assertIn("oracle:mock-target", [i["rule"] for i in result.issues])
 
     def test_vulnerable_target_fails_the_gate(self) -> None:
         summary = self.run_target("mock:vulnerable")
@@ -407,6 +522,115 @@ class CliTests(Repo):
             code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([]))])
         self.assertEqual(code, 2)
 
+    def test_a_misspelt_profiles_option_is_a_configuration_error(self) -> None:
+        """--profiles (and the workflow's profiles input) is checked like profiles.json: a typo drops no gate."""
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([])),
+                               "--profiles", "llm_app"])
+        self.assertEqual(code, 2)
+        self.assertIn("unknown profiles ['llm_app']", err.getvalue())
+
+    def test_malformed_repository_files_are_configuration_errors(self) -> None:
+        """Exit 2, never a traceback with exit 1 (which would read as a gate that blocked)."""
+        for name, content in ((".aisec/profiles.json", ["llm-app"]), (".aisec/vars.json", [1]),
+                              (".aisec/exceptions.json", {"exceptions": [1]})):
+            with self.subTest(name=name):
+                self.write(name, content)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                       "--config", str(self.config([]))])
+                self.assertEqual(code, 2)
+                (self.root / name).unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root / "missing"),
+                               "--config", str(self.config([]))])
+        self.assertEqual(code, 2)
+        self.assertFalse((self.root / "missing").exists())
+
+    def test_a_skipped_step_leaves_no_evidence_to_judge(self) -> None:
+        """A committed (or left-over) report at a skipped step's path is not this run's evidence."""
+        self.write("reports/aisec/g.json", {"runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]})
+        cfg = self.config([{"id": "eval", "stage": "pr", "evidence": "{evidence_dir}/g.json",
+                            "requires_vars": ["eval_target"], "argv": ["{python}", "-c", "pass"]}])
+        pol = self.policy([{"id": "G", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/g.json",
+                            "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg),
+                               "--policy", str(pol)])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual((code, report["steps"][0]["status"], report["gates"][0]["status"]),
+                         (1, "skipped", "missing_evidence"))
+
+    def test_a_step_stopped_early_leaves_no_evidence_to_judge(self) -> None:
+        """With --fail-fast, a step after a blocking one is not run: its left-over report (here a
+        clean one from an earlier run) must not show its gate as passing in this run."""
+        bad = {"runs": [{"tool": {"driver": {"name": "x"}}, "results": [
+            {"ruleId": "r", "level": "error", "message": {"text": "m"}, "locations": []}]}]}
+        clean = {"runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]}
+        self.write("reports/aisec/second.json", clean)  # what an earlier run left
+        cfg = self.config([
+            {"id": "first", "stage": "pr", "evidence": "{evidence_dir}/first.json",
+             "argv": ["{python}", "-c", "import json,sys; open(sys.argv[1],'w').write(json.dumps(%r))" % bad,
+                      "{root}/{evidence_dir}/first.json"]},
+            {"id": "second", "stage": "pr", "evidence": "{evidence_dir}/second.json", "argv": ["{python}", "-c", "pass"]}])
+        pol = self.policy([
+            {"id": "G1", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/first.json", "mode": "enforce"},
+            {"id": "G2", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/second.json", "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg),
+                               "--policy", str(pol), "--fail-fast"])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertEqual([s["status"] for s in report["steps"]], ["ran", "not_run"])
+        self.assertEqual([g["status"] for g in report["gates"]], ["fail", "missing_evidence"])
+
+    def test_the_repository_cannot_move_the_built_in_variables(self) -> None:
+        """vars.json pointing evidence_dir at committed fake reports would let a pull request pick its verdict."""
+        for name in ("evidence_dir", "kit", "python", "root", "today"):
+            with self.subTest(name=name):
+                self.write(".aisec/vars.json", {name: "elsewhere"})
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                       "--config", str(self.config([]))])
+                self.assertEqual(code, 2)
+                self.assertIn("built-in variables", err.getvalue())
+        self.write(".aisec/vars.json", {"eval_target": "http://127.0.0.1:1"})  # ordinary variables still work
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                         "--config", str(self.config([]))]), 0)
+
+    def test_a_blank_profiles_option_is_a_configuration_error(self) -> None:
+        """--profiles " " would otherwise declare no profile and switch every profile gate off."""
+        for blank in (" ", ",", " , "):
+            with self.subTest(blank=blank), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(aisec.main(["plan", "--stage", "pr", "--root", str(self.root),
+                                             "--config", str(self.config([])), "--profiles", blank]), 2)
+
+    def test_a_missing_exceptions_file_named_on_the_command_line_is_an_error(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = aisec.main(["plan", "--stage", "pr", "--root", str(self.root), "--config", str(self.config([])),
+                               "--exceptions", str(self.root / "typo.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("no such file", err.getvalue())
+
+    def test_a_kit_producer_note_reaches_the_output_and_the_report(self) -> None:
+        """secrets_scope says on stderr when it falls back to a full scan; the user must see that."""
+        (self.root / "producers").mkdir()
+        script = self.root / "producers" / "scoped.py"
+        script.write_text("import json,sys\nprint('scoped: cannot find the merge base; scanning all', file=sys.stderr)\n"
+                          "print('progress noise', file=sys.stderr)\n"
+                          "open(sys.argv[1],'w').write(json.dumps({'results': []}))\n")
+        cfg = self.config([{"id": "scoped", "stage": "pr", "evidence": "{evidence_dir}/s.json",
+                            "argv": ["{python}", str(script), "{root}/{evidence_dir}/s.json"]}])
+        pol = self.policy([{"id": "G3o", "stage": "pr", "adapter": "osv", "evidence": "reports/aisec/s.json",
+                            "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg), "--policy", str(pol)])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(report["steps"][0]["notes"], ["scoped: cannot find the merge base; scanning all"])
+        self.assertIn("scoped: cannot find the merge base", err.getvalue())
+        self.assertNotIn("progress noise", err.getvalue())
+
     def test_disallowed_exit_code_discards_evidence_and_fails_closed(self) -> None:
         # Mimics OSV-Scanner on a network failure: valid empty report, exit 127.
         script = self.root / "fake_osv.py"
@@ -438,19 +662,38 @@ class CliTests(Repo):
             del os.environ["FAKE_DEPLOY_TOKEN"], os.environ["AISEC_API_KEY"]
 
     def test_g1_ignores_kit_hashes_and_fingerprints_but_not_other_hex(self) -> None:
-        # detect-secrets applies --exclude-lines as a Python regex search per line.
-        import re
-        config = aisec.load_config(KIT / "config" / "aisec.config.json")
-        argv = next(s for s in config["steps"] if s["id"] == "secrets")["argv"]
-        pattern = re.compile(argv[argv.index("--exclude-lines") + 1])
-        self.assertTrue(pattern.search('      "fingerprint": "308a86c3ad985914",'))
-        self.assertTrue(pattern.search('  "corpus_sha256": "' + "a" * 64 + '",'))
-        self.assertFalse(pattern.search('  "api_key": "308a86c3ad985914308a86c3ad985914",'))  # pragma: allowlist secret
+        sys.path.insert(0, str(KIT / "producers"))
+        import hashlib
+        import secrets_scope
+
+        def pinned(line: str, value: str) -> bool:
+            return hashlib.sha1(value.encode()).hexdigest() in secrets_scope.pinned_hashes(line)
+        fp, corpus, content = "308a86c3ad985914", "a" * 64, "e3" * 32  # pragma: allowlist secret
+        revision = hashlib.sha1(b"model revision").hexdigest()
+        self.assertTrue(pinned(f'      "fingerprint": "{fp}",', fp))
+        self.assertTrue(pinned(f'  "corpus_sha256": "{corpus}",', corpus))
+        self.assertFalse(pinned(f'  "api_key": "{fp * 2}",', fp * 2))
         # CycloneDX AIBOM: file hashes and the model revision (G6).
-        self.assertTrue(pattern.search('          "content": "' + "e3" * 32 + '"'))
-        self.assertTrue(pattern.search('      "version": "a8ded8e697ce7c355e395a0df51f94adb4a2fd27",'))  # pragma: allowlist secret
-        self.assertFalse(pattern.search('      "content": "' + "e3" * 20 + '"'))
-        self.assertFalse(pattern.search('      "token": "' + "e3" * 32 + '"'))
+        self.assertTrue(pinned(f'          "content": "{content}"', content))
+        self.assertTrue(pinned(f'      "version": "{revision}",', revision))
+        self.assertFalse(pinned('      "content": "' + "e3" * 20 + '"', "e3" * 20))
+        self.assertFalse(pinned(f'      "token": "{content}"', content))
+
+    def test_a_decoy_hash_on_the_line_does_not_hide_the_secret_next_to_it(self) -> None:
+        """detect-secrets' --exclude-lines dropped the whole line: a pinned-looking hash appended
+        to a line hid a real secret on it. Only the hash's own candidate may go."""
+        sys.path.insert(0, str(KIT / "producers"))
+        import hashlib
+        import secrets_scope
+        decoy = hashlib.sha1(b"decoy").hexdigest()
+        secret = "fake-not-a-real-key-" + "Q" * 12  # pragma: allowlist secret
+        self.write("app/cfg.py", f'aws_secret_access_key = "{secret}"  # "version": "{decoy}"\n')
+        h = lambda v: hashlib.sha1(v.encode()).hexdigest()  # noqa: E731
+        report = {"results": {"app/cfg.py": [
+            {"type": "Secret Keyword", "line_number": 1, "hashed_secret": h(secret)},
+            {"type": "Hex High Entropy String", "line_number": 1, "hashed_secret": h(decoy)}]}}
+        kept = secrets_scope.drop_pinned_hashes(report, self.root)["results"]["app/cfg.py"]
+        self.assertEqual([r["type"] for r in kept], ["Secret Keyword"])
 
     def test_g1_skips_public_signatures_but_still_scans_private_keys(self) -> None:
         import re
@@ -534,3 +777,16 @@ class PolicyDriftCliTests(unittest.TestCase):
             gates = {g["gate_id"]: g["status"] for g in
                      json.loads((root / "reports/aisec/report-pr.json").read_text())["gates"]}
             self.assertEqual(gates["G0-pipeline"], "not_in_policy")
+
+
+class ToolVersionTests(unittest.TestCase):
+    """The report names the version of each tool that produced evidence."""
+
+    def test_the_line_naming_the_tool_wins(self) -> None:
+        bandit = ["bandit 1.9.4", "  python version = 3.12.3 (main) [GCC 13.3.0]"]
+        self.assertEqual(aisec.version_line(bandit, "bandit"), "bandit 1.9.4")
+        osv = ["scanned nothing", "osv-scanner version: 2.7.1", "commit: abc"]
+        self.assertEqual(aisec.version_line(osv, "osv-scanner"), "osv-scanner version: 2.7.1")
+        self.assertEqual(aisec.version_line(["1.5.0"], "detect-secrets"), "1.5.0")
+        self.assertEqual(aisec.version_line(["build 7", "Version 3"], "tool"), "Version 3")
+        self.assertIsNone(aisec.version_line([], "tool"))

@@ -53,10 +53,11 @@ def checks_for(root: Path) -> list[tuple[str, list[str]]]:
     checks = [("environment (aisec.py doctor)", [sys.executable, str(KIT / "aisec.py"), "doctor", "--root", str(root)])]
     if root.resolve() == KIT.resolve():
         checks.append(("kit tests", [sys.executable, "-m", "unittest", "discover", "-b", "-s", str(KIT / "tests")]))
+    # The same command as CI: aisec.py finds .aisec/policy.json and exceptions.json on its own, and
+    # only then checks the repository's policy against the kit's (a dropped or relaxed kit gate
+    # blocks). Passing them with --policy would skip that check, and the hook would pass a commit
+    # that CI then blocks.
     gates = [sys.executable, str(KIT / "aisec.py"), "run", "--stage", "pr", "--root", str(root)]
-    for flag, name in (("--policy", "policy.json"), ("--exceptions", "exceptions.json")):
-        if (root / ".aisec" / name).is_file():
-            gates += [flag, str(root / ".aisec" / name)]
     checks.append(("PR gates", gates))
     env_python, lock = os.environ.get("AISEC_ENV_PYTHON"), os.environ.get("AISEC_LOCK")
     if env_python and lock:

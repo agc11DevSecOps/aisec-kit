@@ -109,8 +109,13 @@ def main(argv: list[str] | None = None) -> int:
         kind, _, name = args.model.partition(":")
         complete = intent_guard.ollama(name, args.base_url or "http://127.0.0.1:11434") if kind == "ollama" \
             else intent_guard.openai_compatible(name, args.base_url or parser.error("--base-url is required"))
+        complete = intent_guard.failing_loudly(complete)  # no numbers from a model that never answered
 
-    records = [_measure(row, args, complete) for row in rows]
+    try:
+        records = [_measure(row, args, complete) for row in rows]
+    except intent_guard.BackendUnavailable as error:
+        print(f"measure_guards: {error}; no numbers", file=sys.stderr)
+        return 2
     summary = _summary(records, args, raw)
     if args.out:
         args.out.write_text(json.dumps({**summary, "rows": records}, indent=2) + "\n", encoding="utf-8")

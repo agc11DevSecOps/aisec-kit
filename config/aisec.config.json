@@ -49,7 +49,8 @@
         "--offline",
         "--format",
         "sarif",
-        ".github/workflows"
+        "--collect=workflows,actions",
+        "."
       ],
       "capture_stdout": true,
       "evidence": "{evidence_dir}/zizmor.sarif",
@@ -103,7 +104,10 @@
         "--out",
         "{root}/{evidence_dir}/gateway-guard.json"
       ],
-      "evidence": "{evidence_dir}/gateway-guard.json"
+      "evidence": "{evidence_dir}/gateway-guard.json",
+      "reads": [
+        ".aisec/mcp-gateway.json"
+      ]
     },
     {
       "id": "secrets",
@@ -120,9 +124,7 @@
         "detect-secrets",
         "scan",
         "--exclude-files",
-        "(^|/)(\\.git|reports|node_modules|\\.venv[^/]*)/|(^|/)\\.secrets\\.baseline$|\\.sig$|\\.pub\\.pem$",
-        "--exclude-lines",
-        "\"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*\"\\s*:\\s*\"[0-9a-f]{16,64}\"|\"content\"\\s*:\\s*\"[0-9a-f]{64}\"|\"(version|revision)\"\\s*:\\s*\"[0-9a-f]{40}\"|^\\s*(kit_)?ref:\\s*[\"']?[0-9a-f]{40}[\"']?\\s*$"
+        "(^|/)(\\.git|reports|node_modules|\\.venv[^/]*)/|(^|/)\\.secrets\\.baseline$|\\.sig$|\\.pub\\.pem$"
       ],
       "capture_stdout": true,
       "evidence": "{evidence_dir}/detect-secrets.json",
@@ -413,7 +415,7 @@
         "{root}/{evidence_dir}/classifier-fingerprint.json"
       ],
       "evidence": "{evidence_dir}/classifier-fingerprint.json",
-      "comment": "Measures the client's own injection classifier (var classifier_target, run with app_python, which has its libraries) or, by default, the kit's detector in aisec-guard (guards/fingerprint_target.py). Without a reviewed fingerprint the gate blocks and says how to record one.",
+      "comment": "Measures the client's own injection classifier (var classifier_target, run with app_python, which has its libraries) or, by default, the kit's detector in aisec-guard (guards/fingerprint_target.py). The gate is opt-in: it applies once .aisec/classifier-fingerprint.json exists (docs/REQUIREMENTS.md says how to record it); until then this step's no-fingerprint finding is not judged.",
       "env": {
         "AISEC_INTENT_MODEL": "{intent_model}",
         "AISEC_INTENT_URL": "{eval_base_url}"
@@ -461,7 +463,9 @@
         "--config",
         "{root}/.aisec/deep-reviews.json",
         "--out",
-        "{root}/{evidence_dir}/deep-reviews.json"
+        "{root}/{evidence_dir}/deep-reviews.json",
+        "--today",
+        "{today}"
       ],
       "evidence": "{evidence_dir}/deep-reviews.json"
     },
@@ -469,6 +473,9 @@
       "id": "agent-security",
       "stage": "evaluation",
       "tool": "agentdojo",
+      "requires_imports": [
+        "agentdojo"
+      ],
       "profiles": [
         "mcp-agent",
         "coding-agent"

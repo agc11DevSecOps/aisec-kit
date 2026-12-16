@@ -16,15 +16,56 @@ whole repository on the default branch; this does the same:
 
 Prints detect-secrets' JSON on stdout (the step captures it). With nothing changed it
 prints an empty result, because detect-secrets given no files would scan everything.
+
+Pinned hashes (a sha256 or fingerprint in JSON, a commit SHA after `ref:`) look like
+high-entropy secrets. They are dropped one candidate at a time: a candidate is removed only
+when its own value is such a hash on that line. detect-secrets' --exclude-lines drops the
+whole line instead, so a decoy hash appended to a line hid a real secret next to it.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
+
+# A pinned hash, the value in group "value": never a secret where it sits like this.
+HASH_PINS = [re.compile(p) for p in (
+    r'"[A-Za-z0-9_]*(sha256|fingerprint)[A-Za-z0-9_]*"\s*:\s*"(?P<value>[0-9a-f]{16,64})"',
+    r'"content"\s*:\s*"(?P<value>[0-9a-f]{64})"',
+    r'"(version|revision)"\s*:\s*"(?P<value>[0-9a-f]{40})"',
+    r"^\s*(kit_)?ref:\s*[\"']?(?P<value>[0-9a-f]{40})[\"']?\s*$",
+)]
+
+
+def pinned_hashes(line: str) -> set[str]:
+    """SHA-1s (detect-secrets' hashed_secret) of the pinned hash values on this line."""
+    # SHA-1 because detect-secrets identifies a candidate by the SHA-1 of its value; nothing is protected by it.
+    return {hashlib.sha1(m.group("value").encode(), usedforsecurity=False).hexdigest()
+            for pattern in HASH_PINS for m in pattern.finditer(line)}
+
+
+def drop_pinned_hashes(report: dict, root: Path) -> dict:
+    """Remove each candidate whose value is a pinned hash on its own line, and only those."""
+    cache: dict[str, list[str]] = {}
+    for name, results in list(report.get("results", {}).items()):
+        if name not in cache:
+            try:
+                cache[name] = (root / name).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                cache[name] = []
+        lines = cache[name]
+        kept = [r for r in results if not (0 < r.get("line_number", 0) <= len(lines)
+                                           and r.get("hashed_secret") in pinned_hashes(lines[r["line_number"] - 1]))]
+        if kept:
+            report["results"][name] = kept
+        else:
+            del report["results"][name]
+    return report
 
 
 def changed_files(root: Path, since: str) -> list[str] | None:
@@ -63,7 +104,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if files:
         print(f"secrets_scope: {len(files)} changed file(s) since {args.since}", file=sys.stderr)
-    return subprocess.run([*scan, *(files or [])], cwd=args.root, check=False).returncode
+    done = subprocess.run([*scan, *(files or [])], cwd=args.root, capture_output=True, text=True, check=False)
+    sys.stderr.write(done.stderr)
+    try:
+        report = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        sys.stdout.write(done.stdout)  # not a report: passed on as it is, and the gate fails closed on it
+        return done.returncode
+    print(json.dumps(drop_pinned_hashes(report, args.root), indent=2))
+    return done.returncode
 
 
 if __name__ == "__main__":

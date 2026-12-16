@@ -13,7 +13,7 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `LICENSE` | Apache License 2.0, unmodified | Everyone | `test_packaging.py` (pinned hash) |
 | `NOTICE` | Copyright holder (Alberto Galán, Neocupsec) and third-party notices | Redistributors | `test_packaging.py` |
 | `SECURITY.md` | How to report a vulnerability (GitHub only) | Reporters | `test_packaging.py` |
-| `VERSION` | The kit's version (1.0.0), its one source: in every report (`kit_version`) and `aisec.py --version`; aisec-guard carries the same | Every report, release notes | `test_packaging.py` |
+| `VERSION` | The kit's version (1.0.1), its one source: in every report (`kit_version`) and `aisec.py --version`; aisec-guard carries the same | Every report, release notes | `test_packaging.py` |
 | `CONTRIBUTING.md` | Rules for a change: DCO, tests, SPDX header, pins, keeping ARCHITECTURE and this file true | Contributors | `test_packaging.py` |
 | `CHANGELOG.md` | Changes by version | Users upgrading | Review |
 | `.gitignore` | Keeps reports, caches and environments out of git | git | Review |
@@ -146,5 +146,6 @@ entry names nothing. Paths are as in the kit repository. A path ending in `/**` 
 | `docs/assets/*.svg` | The emblem, alone and with the name, and the README's two terminal outputs (the demo's evaluation, a blocked pull request), each in a light and a dark version | README readers | `test_inventory.py` |
 | `docs/INVENTORY.md` | This file: every file of the kit with its job | Auditors, contributors | `test_inventory.py` |
 | `examples/dot-aisec/**` | Templates for a client's `.aisec/` folder: agents, deep reviews, exceptions, gateway, MCP allowlist, model admission, reviewed artifacts | Clients | `test_inventory.py` |
+| `examples/CODEOWNERS` | Template for a client's `.github/CODEOWNERS`: a second reviewer for everything the gates read (`.aisec/`, secrets baseline, scanner ignore files, workflows) | Clients | `test_inventory.py` |
 | `tests/test_*.py` | The kit's unit and contract tests; each module's first line says what it covers | CI, the hook | — |
 | `tests/fixtures/**` | Real outputs of the scanners and synthetic SAST cases, so the adapters are tested on what the tools write | The tests | — |

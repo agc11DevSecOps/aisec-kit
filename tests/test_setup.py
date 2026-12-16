@@ -10,6 +10,7 @@ fix instead of surfacing later as "evidence file not found".
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -69,7 +70,7 @@ class DoctorTest(unittest.TestCase):
         for tool in ("zizmor", "detect-secrets", "opengrep", "bandit", "osv-scanner"):
             self.assertIn(f"[missing] {tool}", out)
         self.assertIn("tools/install_binary.py opengrep", out)
-        self.assertIn("--require-hashes -r requirements-tools-lock.txt", out)
+        self.assertIn(f"--require-hashes -r {KIT}/requirements-tools-lock.txt", out)
         self.assertIn("stage pr: 5 missing", out)
 
     def test_ready_when_every_tool_is_on_path(self) -> None:
@@ -104,7 +105,39 @@ class DoctorTest(unittest.TestCase):
                                     "--var", "model_dir=models")
         self.assertNotIn("modelscan", plain)
         self.assertIn("[missing] modelscan", models)
-        self.assertIn("requirements-model-tools-lock.txt", models)
+        self.assertIn("bootstrap.py --profiles own-models", models)
+
+    def test_a_variable_an_enforcing_profile_gate_needs_is_missing_not_skipped(self) -> None:
+        with mock.patch.object(aisec, "LOCK_PYTHON", CURRENT):
+            code, out = self.doctor("--stage", "evaluation", "--profiles", "mcp-agent", path=sys.executable)
+            _, plain = self.doctor("--stage", "evaluation", path=sys.executable)
+            _, advisory = self.doctor("--profiles", "coding-agent")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[missing] guardrail-regression: variable not set: eval_target", out)
+        self.assertIn("set agent_model in .aisec/vars.json", out)
+        self.assertNotIn("guardrail-regression", plain)  # no profile declared: G8 does not apply
+        self.assertIn("[skip   ] llm-reliability", advisory)  # G13 is advisory: skipping it blocks nothing
+
+    def test_files_a_declared_profile_needs_are_missing_not_skipped(self) -> None:
+        """llm-app without its .aisec files: the doctor names them, as the run would block on G7 and G10."""
+        (self.root / ".aisec").mkdir()
+        (self.root / ".aisec" / "profiles.json").write_text('{"profiles": ["llm-app"]}', encoding="utf-8")
+        with mock.patch.object(aisec, "LOCK_PYTHON", CURRENT):
+            code, out = self.doctor(path=sys.executable)
+        self.assertEqual(code, 1, out)
+        self.assertIn("[missing] reviewed-artifacts: no .aisec/reviewed_artifacts.json", out)
+        self.assertIn("[missing] .aisec/agents.manifest.json: not found", out)
+        self.assertIn("examples/dot-aisec", out)
+
+    def test_g9_needs_agentdojo_importable_by_agent_python(self) -> None:
+        with mock.patch.object(aisec, "LOCK_PYTHON", CURRENT):
+            _, out = self.doctor("--stage", "evaluation", "--profiles", "mcp-agent", "--var", "eval_target=http:x",
+                                 "--var", "agent_model=m", "--var", f"agent_python={sys.executable}",
+                                 path=sys.executable)
+        importable = importlib.util.find_spec("agentdojo") is not None
+        self.assertIn("[ok     ] agentdojo importable" if importable else "[missing] agentdojo importable", out)
+        if not importable:
+            self.assertIn("requirements-agent-eval-lock.txt", out)
 
     def test_an_environment_that_drifted_from_the_lock_is_named_with_its_fix(self) -> None:
         sys.path.insert(0, str(KIT / "producers"))
@@ -120,7 +153,7 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("2 differ", check)
         self.assertIn(f"bandit 1.0.0 (lock {pins['bandit']})", check)
         self.assertIn("zizmor missing", check)
-        self.assertIn("--require-hashes -r requirements-tools-lock.txt", fix)
+        self.assertIn(f"--require-hashes -r {KIT}/requirements-tools-lock.txt", fix)
         with mock.patch.object(aisec.sys, "prefix", "/venv"), mock.patch.object(aisec.sys, "base_prefix", "/usr"), \
                 mock.patch.object(env_drift, "installed", return_value={**pins, "extra": "1"}):
             self.assertEqual(aisec.environment_row(lock)[1], "ok")  # extras are not drift
@@ -133,11 +166,23 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def test_interpreter_bin_dir_goes_first_on_path(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
+        # A folder that is not the interpreter's, so the test holds when Python itself is in /usr/bin.
+        with mock.patch.dict(os.environ, {"PATH": "/opt/elsewhere/bin"}), \
+                mock.patch.object(aisec, "models_bin_dir", return_value=Path("/nonexistent-models/bin")):
             aisec.use_own_bin_dir()
             aisec.use_own_bin_dir()  # idempotent
             parts = os.environ["PATH"].split(os.pathsep)
-        self.assertEqual(parts, [str(Path(sys.executable).parent), "/usr/bin"])
+        self.assertEqual(parts, [str(Path(sys.executable).parent), "/opt/elsewhere/bin"])
+
+    def test_the_model_tools_environment_is_found_next_to_the_tool_environment(self) -> None:
+        """bootstrap --profiles own-models puts them in <venv>-models; the kit adds it to PATH, last."""
+        self.assertEqual(aisec.models_bin_dir().parent.name, Path(sys.executable).parent.parent.name + "-models")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"PATH": "/opt/elsewhere/bin"}), \
+                mock.patch.object(aisec, "models_bin_dir", return_value=Path(tmp)):
+            aisec.use_own_bin_dir()
+            aisec.use_own_bin_dir()
+            parts = os.environ["PATH"].split(os.pathsep)
+        self.assertEqual(parts, [str(Path(sys.executable).parent), "/opt/elsewhere/bin", tmp])
 
     def test_every_external_tool_of_a_wrapped_step_is_declared(self) -> None:
         config = aisec.load_config(aisec.DEFAULT_CONFIG)
@@ -238,14 +283,14 @@ class HookChecksTest(unittest.TestCase):
         labels = [label for label, _ in pre_commit.checks_for(KIT)]
         self.assertEqual(labels[:3], ["environment (aisec.py doctor)", "kit tests", "PR gates"])
 
-    def test_the_gates_use_the_repository_policy_and_exceptions(self) -> None:
+    def test_the_gates_run_exactly_as_in_ci(self) -> None:
+        """No --policy: aisec.py picks .aisec/policy.json itself and checks it against the kit's policy."""
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".aisec").mkdir()
             for name in ("policy.json", "exceptions.json"):
                 (Path(tmp) / ".aisec" / name).write_text("{}", encoding="utf-8")
             gates = dict(pre_commit.checks_for(Path(tmp)))["PR gates"]
-        self.assertIn("--policy", gates)
-        self.assertIn("--exceptions", gates)
+        self.assertEqual(gates[1:], [str(KIT / "aisec.py"), "run", "--stage", "pr", "--root", tmp])
 
 
 

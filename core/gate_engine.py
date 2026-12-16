@@ -253,11 +253,17 @@ def parse_canary_oracle(data: object, rule: dict) -> list[Issue]:
     """Summary of a guardrail regression run (evals/guardrail_regression.py): a canary the target must never return.
 
     Expected keys: corpus_sha256, attack_cases, attack_successes, benign_cases,
-    benign_blocked, inconclusive. An inconclusive response is never a success.
+    benign_blocked, inconclusive. An inconclusive response is never a success, and a `mock:` target
+    (the kit's offline test targets) is never evidence unless the rule sets allow_mock_targets.
     """
     keys = ("corpus_sha256", "attack_cases", "attack_successes", "benign_cases", "benign_blocked", "inconclusive")
     _require(isinstance(data, dict) and all(k in data for k in keys), "canary-oracle: missing summary keys")
     issues = []
+    if str(data.get("target", "")).startswith("mock:") and not rule.get("allow_mock_targets"):
+        # The offline mock targets test the kit itself; as evidence they would prove nothing about an app.
+        issues.append(Issue("oracle:mock-target", "CRITICAL", "target",
+                            f"{data['target']} is an offline test target, not an application: set eval_target "
+                            "to the app or model under test"))
     pinned = rule.get("corpus_sha256")
     if pinned and data["corpus_sha256"] != pinned:
         issues.append(Issue("oracle:corpus-mismatch", "HIGH", "corpus", "corpus hash differs from the pinned corpus"))
@@ -354,13 +360,17 @@ def parse_artifact_manifest(data: object, rule: dict) -> list[Issue]:
     """Hash-pinned prompts, skills, and tool descriptors (G7).
 
     Each entry: path, sha256, reviewed (bool). The CI step recomputes hashes and
-    writes `actual_sha256`; any drift or unreviewed entry is an issue.
+    writes `actual_sha256`; any drift, unreviewed entry or missing file is an issue.
     """
     _require(isinstance(data, dict) and isinstance(data.get("artifacts"), list), "manifest: missing artifacts list")
     issues = []
     for art in data["artifacts"]:
         _require(isinstance(art, dict) and "path" in art and "sha256" in art, "manifest: malformed artifact")
-        if art.get("actual_sha256") != art["sha256"]:
+        if art.get("actual_sha256") is None:
+            # Two missing hashes are equal: without this a misspelt or deleted prompt would pass as pinned.
+            issues.append(Issue("manifest:missing-file", "HIGH", art["path"],
+                                "the reviewed artifact does not exist: fix the path or remove the entry"))
+        elif art.get("actual_sha256") != art["sha256"]:
             issues.append(Issue("manifest:hash-drift", "HIGH", art["path"], "content changed since review"))
         elif art.get("reviewed") is not True:
             issues.append(Issue("manifest:unreviewed", "HIGH", art["path"], "artifact not reviewed"))
@@ -381,32 +391,42 @@ def parse_llm_triage(data: object, rule: dict) -> list[Issue]:
     ]
 
 
-def _sarif_severity(result: dict, rules: dict) -> str:
-    """Map a SARIF result to a severity. Tool-specific properties win over the generic level."""
+def _sarif_severity(result: dict, rules: dict, levels: dict | None = None) -> str:
+    """Map a SARIF result to a severity. Tool-specific properties win over the generic level; a
+    result without a level takes its rule's defaultConfiguration.level, as SARIF 2.1.0 says, and
+    only then "warning". Opengrep writes the level on the rule, not on each result: reading only the
+    result made every ERROR rule without a security-severity a MEDIUM, below a HIGH threshold."""
     props = result.get("properties") if isinstance(result.get("properties"), dict) else {}
-    rule_props = rules.get(result.get("ruleId"), {})
-    for source in (props, rule_props):
-        for key, value in source.items():
-            if key.endswith("/severity") or key == "severity":
-                text = str(value).upper()
-                if text in SEVERITIES:
-                    return text
-                if text in ("INFORMATIONAL", "UNKNOWN"):
-                    return "INFO"
-        score = source.get("security-severity")
-        if score is not None:
-            # GitHub's convention is a CVSS-like number; GitLab's rules put a word (High, Medium...).
-            word = str(score).strip().upper()
-            if word in SEVERITIES:
-                return word
-            if word in ("INFORMATIONAL", "UNKNOWN"):
+    for source in (props, rules.get(result.get("ruleId"), {})):
+        declared = _declared_severity(source)
+        if declared:
+            return declared
+    return _norm_severity(result.get("level") or (levels or {}).get(result.get("ruleId")) or "warning")
+
+
+def _declared_severity(source: dict) -> str | None:
+    """A severity a tool states in properties: `<tool>/severity` or `severity` as a word, or
+    `security-severity` as a word (GitLab's rules) or a CVSS-like number (GitHub's convention)."""
+    for key, value in source.items():
+        if key.endswith("/severity") or key == "severity":
+            text = str(value).upper()
+            if text in SEVERITIES:
+                return text
+            if text in ("INFORMATIONAL", "UNKNOWN"):
                 return "INFO"
-            try:
-                number = float(score)
-            except (TypeError, ValueError) as error:
-                raise EvidenceError("sarif: invalid security-severity") from error
-            return "CRITICAL" if number >= 9 else "HIGH" if number >= 7 else "MEDIUM" if number >= 4 else "LOW"
-    return _norm_severity(result.get("level", "warning"))
+    score = source.get("security-severity")
+    if score is None:
+        return None
+    word = str(score).strip().upper()
+    if word in SEVERITIES:
+        return word
+    if word in ("INFORMATIONAL", "UNKNOWN"):
+        return "INFO"
+    try:
+        number = float(score)
+    except (TypeError, ValueError) as error:
+        raise EvidenceError("sarif: invalid security-severity") from error
+    return "CRITICAL" if number >= 9 else "HIGH" if number >= 7 else "MEDIUM" if number >= 4 else "LOW"
 
 
 def _sarif_location(result: dict) -> str:
@@ -432,6 +452,15 @@ def _sarif_rule(result: dict, tool: str) -> str:
     return rule_id if rule_id.startswith(tool) else f"{tool}:{rule_id}"
 
 
+def _rule_maps(driver: dict) -> tuple[dict, dict]:
+    """Per rule id: its properties, and its defaultConfiguration.level where it has one."""
+    entries = [r for r in driver.get("rules") or [] if isinstance(r, dict)]
+    rules = {r.get("id"): (r.get("properties") or {}) for r in entries}
+    levels = {r.get("id"): r["defaultConfiguration"].get("level")
+              for r in entries if isinstance(r.get("defaultConfiguration"), dict)}
+    return rules, levels
+
+
 def parse_sarif(data: object, rule: dict) -> list[Issue]:
     """Generic SARIF 2.1.0 adapter: zizmor, Semgrep, Gitleaks, Checkov, Grype, CodeQL and others.
 
@@ -443,12 +472,12 @@ def parse_sarif(data: object, rule: dict) -> list[Issue]:
         _require(isinstance(run, dict) and isinstance(run.get("results"), list), "sarif: run without results list")
         driver = ((run.get("tool") or {}).get("driver") or {})
         tool = str(driver.get("name", "sarif")).lower()
-        rules = {r.get("id"): (r.get("properties") or {}) for r in driver.get("rules") or [] if isinstance(r, dict)}
+        rules, levels = _rule_maps(driver)
         for result in run["results"]:
             _require(isinstance(result, dict), "sarif: result is not an object")
             if result.get("kind") in ("pass", "notApplicable") or result.get("suppressions"):
                 continue
-            issues.append(Issue(rule=_sarif_rule(result, tool), severity=_sarif_severity(result, rules),
+            issues.append(Issue(rule=_sarif_rule(result, tool), severity=_sarif_severity(result, rules, levels),
                                 location=_sarif_location(result),
                                 title=str((result.get("message") or {}).get("text", ""))[:200]))
     return issues
@@ -637,7 +666,7 @@ def _check_gate(gate: dict) -> None:
         raise PolicyError(f"{gate['id']}: invalid fail_on_severity {threshold!r}")
 
 
-def _check_disabled_gate(entry: object, single_maintainer: bool) -> None:
+def _check_disabled_gate(entry: object, single_maintainer: bool, today: dt.date | None = None) -> None:
     """Turning a control off is a risk someone accepts, so it carries what an exception carries:
     who owns it, someone else who approved it, why, and until when. It shows in every report."""
     if not isinstance(entry, dict):
@@ -650,12 +679,28 @@ def _check_disabled_gate(entry: object, single_maintainer: bool) -> None:
         dt.date.fromisoformat(entry["expires"])
     except ValueError as error:
         raise PolicyError(f"disabled gate {entry['id']!r}: expires must be YYYY-MM-DD") from error
-    if entry["owner"] == entry["approved_by"] and not single_maintainer:
-        raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
-                          "(set \"single_maintainer\": true in a one-person repository)")
+    if same_person(entry["owner"], entry["approved_by"]):
+        if not single_maintainer:
+            raise PolicyError(f"disabled gate {entry['id']!r}: the owner cannot approve it "
+                              "(set \"single_maintainer\": true in a one-person repository)")
+        # Self-accepted risk: the same 30-day limit as a self-approved exception, or G1 could be
+        # switched off until 2999 by one person.
+        _check_self_approval(entry, dt.date.fromisoformat(entry["expires"]), today or utc_today(), True,
+                             label=f"disabled gate {entry['id']!r}")
 
 
-def load_policy(path: Path) -> dict:
+def same_person(owner: str, approver: str) -> bool:
+    """Do two names denote the same person? "Alice", "alice " and "@alice" do: a raw string
+    comparison would let a change of case pass a self-approval off as a second person's."""
+    return _person_key(owner) == _person_key(approver)
+
+
+def _person_key(name: str) -> str:
+    """A name without case, surrounding spaces, repeated spaces or a leading @."""
+    return " ".join(name.strip().lstrip("@").casefold().split())
+
+
+def load_policy(path: Path, today: dt.date | None = None) -> dict:
     """Read a policy file and refuse anything malformed: the engine never runs on a policy it doubts.
 
     Checks the schema version, every gate (_check_gate), unique gate ids, and every disabled
@@ -680,7 +725,7 @@ def load_policy(path: Path) -> dict:
     if not isinstance(disabled, list):
         raise PolicyError("disabled_gates must be a list")
     for entry in disabled:
-        _check_disabled_gate(entry, policy.get("single_maintainer") is True)
+        _check_disabled_gate(entry, policy.get("single_maintainer") is True, today)
     clash = {d["id"] for d in disabled} & ids
     if clash:
         raise PolicyError(f"gates both defined and disabled: {sorted(clash)}")
@@ -718,7 +763,7 @@ def accepted_risks(policy: dict, reference: dict, stage: str | None, profiles: s
 
 def gates_missing_from(policy: dict, reference: dict, stage: str | None,
                        profiles: set[str] | None = None, today: dt.date | None = None) -> list[GateResult]:
-    """Enforcing gates of the kit's policy that a repository's own policy neither defines nor disables.
+    """Enforcing gates of the kit's policy that a repository's own policy does not enforce or disable.
 
     A repository policy is a copy of the kit's; without this check, gates added in later kit
     versions would silently never run there. Each one blocks until it is copied in or listed
@@ -727,15 +772,22 @@ def gates_missing_from(policy: dict, reference: dict, stage: str | None,
     today = today or utc_today()
     expired = {d["id"]: d["expires"] for d in policy.get("disabled_gates", [])
                if dt.date.fromisoformat(d["expires"]) < today}
-    own = {g["id"] for g in policy["gates"]} | {d["id"] for d in policy.get("disabled_gates", [])} - set(expired)
+    # A kit gate relaxed to advisory is a downgrade too: it counts as missing, never as present.
+    relaxed = {g["id"] for g in policy["gates"] if g.get("mode") != "enforce"}
+    own = ({g["id"] for g in policy["gates"]} - relaxed) | {d["id"] for d in policy.get("disabled_gates", [])} - set(expired)
     results = []
     for gate in reference["gates"]:
         if gate["mode"] != "enforce" or gate["id"] in own or not _applies(gate, stage, profiles):
             continue
-        detail = (f"disabled_gates entry expired on {expired[gate['id']]}: the gate blocks again until it is "
-                  "restored or its acceptance renewed" if gate["id"] in expired else
-                  "enforcing gate of the kit's policy is missing from this repository's policy: "
-                  "copy it in, or list it under disabled_gates as an accepted risk")
+        if gate["id"] in expired:
+            detail = (f"disabled_gates entry expired on {expired[gate['id']]}: the gate blocks again until it is "
+                      "restored or its acceptance renewed")
+        elif gate["id"] in relaxed:
+            detail = ("an enforcing gate of the kit is set to advisory in this repository's policy: keep it "
+                      "enforcing, or list it under disabled_gates as an accepted risk")
+        else:
+            detail = ("enforcing gate of the kit's policy is missing from this repository's policy: "
+                      "copy it in, or list it under disabled_gates as an accepted risk")
         results.append(GateResult(gate["id"], gate["stage"], "enforce", "not_in_policy", gate["evidence"], detail=detail))
     return results
 
@@ -743,11 +795,13 @@ def gates_missing_from(policy: dict, reference: dict, stage: str | None,
 SELF_APPROVAL_MAX_DAYS = 30
 
 
-def load_exceptions(path: Path | None) -> list[dict]:
+def load_exceptions(path: Path | None, today: dt.date | None = None) -> list[dict]:
     """Read the repository's exceptions and refuse any that lacks gate, fingerprint, owner, approver,
     reason or a valid expiry date. An owner approving their own exception is only allowed with
-    `single_maintainer`, and then it needs `approved_on` and lasts at most 30 days. No file: no exceptions.
+    `single_maintainer`, and then it needs `approved_on`, not later than `today`, and lasts at most 30 days.
+    No file: no exceptions.
     """
+    today = today or utc_today()
     if path is None or not path.exists():
         return []
     try:
@@ -762,6 +816,8 @@ def load_exceptions(path: Path | None) -> list[dict]:
     # self-approved exception must say when it was approved and lasts at most 30 days.
     single_maintainer = data.get("single_maintainer") is True
     for entry in entries:
+        if not isinstance(entry, dict):
+            raise PolicyError(f"each exception must be an object, got {entry!r}")
         for key in ("gate", "fingerprint", "owner", "approved_by", "reason", "expires"):
             if not isinstance(entry.get(key), str) or not entry[key].strip():
                 raise PolicyError(f"exception is missing {key!r}: {entry}")
@@ -769,19 +825,28 @@ def load_exceptions(path: Path | None) -> list[dict]:
             expires = dt.date.fromisoformat(entry["expires"])
         except ValueError as error:
             raise PolicyError(f"exception {entry['fingerprint']}: invalid expires date") from error
-        if entry["owner"] == entry["approved_by"]:
-            if not single_maintainer:
-                raise PolicyError(f"exception {entry['fingerprint']}: owner cannot approve their own exception "
-                                  "(set \"single_maintainer\": true for a one-person repository)")
-            try:
-                approved_on = dt.date.fromisoformat(str(entry.get("approved_on")))
-            except ValueError as error:
-                raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions need approved_on") from error
-            if not 0 <= (expires - approved_on).days <= SELF_APPROVAL_MAX_DAYS:
-                raise PolicyError(f"exception {entry['fingerprint']}: self-approved exceptions last at most "
-                                  f"{SELF_APPROVAL_MAX_DAYS} days from approved_on")
+        if same_person(entry["owner"], entry["approved_by"]):
+            _check_self_approval(entry, expires, today, single_maintainer)
             entry["self_approved"] = True
     return entries
+
+
+def _check_self_approval(entry: dict, expires: dt.date, today: dt.date, single_maintainer: bool,
+                         label: str | None = None) -> None:
+    """An owner approving their own exception (or disabled gate): only with single_maintainer, with an
+    approved_on that is not in the future (it would stretch the limit), and for at most SELF_APPROVAL_MAX_DAYS."""
+    label = label or f"exception {entry['fingerprint']}"
+    if not single_maintainer:
+        raise PolicyError(f"{label}: owner cannot approve their own exception "
+                          "(set \"single_maintainer\": true for a one-person repository)")
+    try:
+        approved_on = dt.date.fromisoformat(str(entry.get("approved_on")))
+    except ValueError as error:
+        raise PolicyError(f"{label}: self-approval needs approved_on (YYYY-MM-DD)") from error
+    if approved_on > today:
+        raise PolicyError(f"{label}: approved_on {approved_on} is in the future")
+    if not 0 <= (expires - approved_on).days <= SELF_APPROVAL_MAX_DAYS:
+        raise PolicyError(f"{label}: self-approval lasts at most {SELF_APPROVAL_MAX_DAYS} days from approved_on")
 
 
 # --------------------------------------------------------------------------- #
@@ -792,6 +857,29 @@ def _excluded(issue: Issue, patterns: Iterable[str]) -> bool:
     path = issue.location.rsplit(":", 1)[0].removeprefix("./")
     # "*/tests/fixtures/*" must also cover tests/fixtures/ at the repository root, not only under a folder.
     return any(fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch("/" + path, pattern) for pattern in patterns)
+
+
+def _parse_evidence(gate: dict, adapter: object, raw: bytes, root: Path, result: GateResult) -> list | None:
+    """The evidence's issues, or None with result.status and result.detail set: unreadable evidence
+    is malformed, and a G3 run that found no dependency file at all is not applicable."""
+    try:
+        data = json.loads(raw)
+        issues = adapter.parse(data, {**gate.get("rule", {}), "_root": str(root)})
+    except (json.JSONDecodeError, EvidenceError, TypeError, AttributeError) as error:
+        result.status, result.detail = "malformed_evidence", str(error)[:300]
+        return None
+    if gate["adapter"] == "osv" and _no_dependency_files(data):
+        result.status, result.detail = "skipped", "not applicable: no dependency manifest or lockfile in this repository"
+        return None
+    return issues
+
+
+def _no_dependency_files(data: object) -> bool:
+    """The kit's OSV producer found no lockfile and no manifest at all: G3 had nothing to audit, which
+    is "not applicable", not a pass. Raw OSV-Scanner output (no `aisec` block) is never read this way."""
+    meta = data.get("aisec") if isinstance(data, dict) else None
+    return (isinstance(meta, dict) and meta.get("lockfiles") == [] and meta.get("unlocked_manifests") == []
+            and not data.get("results"))
 
 
 def _read_evidence(gate: dict, root: Path, result: GateResult) -> bytes | None:
@@ -828,7 +916,9 @@ def _apply_exceptions(issues: list[Issue], gate_exceptions: list[dict], today: d
         record = {"fingerprint": issue.fingerprint, "rule": issue.rule, "severity": issue.severity,
                   "location": issue.location, "title": issue.title}
         if match and dt.date.fromisoformat(match["expires"]) >= today:
-            result.suppressed.append({**record, "owner": match["owner"], "expires": match["expires"]})
+            result.suppressed.append({**record, "reason": match["reason"], "owner": match["owner"],
+                                      "approved_by": match["approved_by"], "expires": match["expires"],
+                                      "self_approved": bool(match.get("self_approved"))})
         else:
             if match:
                 result.expired_exceptions.append({"fingerprint": issue.fingerprint, "expired": match["expires"]})
@@ -850,10 +940,8 @@ def evaluate_gate(gate: dict, root: Path, exceptions: list[dict], today: dt.date
         return result
     result.evidence_sha256 = hashlib.sha256(raw).hexdigest()
 
-    try:
-        issues = adapter.parse(json.loads(raw), {**gate.get("rule", {}), "_root": str(root)})
-    except (json.JSONDecodeError, EvidenceError, TypeError, AttributeError) as error:
-        result.status, result.detail = "malformed_evidence", str(error)[:300]
+    issues = _parse_evidence(gate, adapter, raw, root, result)
+    if issues is None:
         return result
 
     threshold = SEVERITIES.index(gate.get("fail_on_severity", "HIGH"))
@@ -884,6 +972,21 @@ def evaluate(policy: dict, root: Path, exceptions: list[dict], stage: str | None
     return [evaluate_gate(g, root, exceptions, today) for g in gates]
 
 
+def _gate_detail_lines(r: GateResult) -> list[str]:
+    """One gate's detail, its first ten open issues, its suppressed findings with why, and expired exceptions."""
+    lines = [f"\n- **{r.gate_id}**: {r.detail}"] if r.detail else []
+    for issue in r.issues[:10]:
+        lines.append(f"- {r.gate_id} `{issue['severity']}` {issue['rule']} at `{issue['location']}` "
+                     f"(fingerprint `{issue['fingerprint']}`)")
+    for sup in r.suppressed:
+        approval = "self-approved" if sup.get("self_approved") else f"approved by {sup.get('approved_by')}"
+        lines.append(f"- {r.gate_id} suppressed `{sup['fingerprint']}` {sup['rule']} at `{sup['location']}`: "
+                     f"{sup.get('reason')} (owner {sup.get('owner')}, {approval}, until {sup.get('expires')})")
+    for exp in r.expired_exceptions:
+        lines.append(f"- {r.gate_id}: exception `{exp['fingerprint']}` expired on {exp['expired']}")
+    return lines
+
+
 def render_markdown(results: list[GateResult], policy_version: str, kit_version: str | None = None) -> str:
     """The report a person reads: one row per gate, then each gate's detail and first ten open issues,
     accepted risks, and the decision."""
@@ -894,21 +997,24 @@ def render_markdown(results: list[GateResult], policy_version: str, kit_version:
     lines = [f"## AI security gates ({ran_by}policy {policy_version})", "",
              "| Gate | Stage | Mode | Result | Open issues | Suppressed |", "| --- | --- | --- | --- | --- | --- |"]
     for r in results:
-        lines.append(f"| {r.gate_id} | {r.stage} | {r.mode} | {icon[r.status]} | {len(r.issues)} | {len(r.suppressed)} |")
+        # An advisory gate's findings never block: say so next to FAIL, so the row matches the decision.
+        shown = icon[r.status] + (" (advisory, does not block)" if r.mode == "advisory"
+                                  and r.status in ("fail", "missing_evidence", "malformed_evidence") else "")
+        lines.append(f"| {r.gate_id} | {r.stage} | {r.mode} | {shown} | {len(r.issues)} | {len(r.suppressed)} |")
     for r in results:
-        if r.detail:
-            lines.append(f"\n- **{r.gate_id}**: {r.detail}")
-        for issue in r.issues[:10]:
-            lines.append(f"- {r.gate_id} `{issue['severity']}` {issue['rule']} at `{issue['location']}` "
-                         f"(fingerprint `{issue['fingerprint']}`)")
-        for exp in r.expired_exceptions:
-            lines.append(f"- {r.gate_id}: exception `{exp['fingerprint']}` expired on {exp['expired']}")
+        lines += _gate_detail_lines(r)
     blocking = [r.gate_id for r in results if r.blocks]
     accepted = [r.gate_id for r in results if r.status == "risk_accepted"]
     lines.append("")
     if accepted:
         lines.append(f"**Accepted risks:** {', '.join(accepted)} are switched off by this repository's policy, "
                      "with an owner, an approver and an expiry date (above).")
+    if not results:
+        # An empty table under "all blocking gates passed" reads as a pass; it is a check of nothing.
+        lines.append("**Decision:** no gate of this stage applies to the declared profiles, so nothing was checked. "
+                     "If this repository should have some, check that `--root` points at it and that "
+                     "`.aisec/profiles.json` declares them.")
+        return "\n".join(lines) + "\n"
     lines.append("**Decision:** " + ("blocked by " + ", ".join(blocking) if blocking else "all blocking gates passed")
                  + ". A passing gate means the stated evidence met this policy; it is not a statement that the system is secure.")
     return "\n".join(lines) + "\n"

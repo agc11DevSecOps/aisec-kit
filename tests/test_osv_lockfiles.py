@@ -3,6 +3,8 @@
 """OSV producer and adapter: lockfiles only, aliases counted once, fail closed."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import stat
@@ -127,8 +129,32 @@ class ProducerTests(unittest.TestCase):
                          ["lib/pyproject.toml", "svc/requirements.txt", "ui/package.json"])
         self.assertEqual(len(ge.parse_osv(data, {})), 3)
 
+    def test_requirements_folders_setup_files_and_unauditable_manifests(self) -> None:
+        """requirements/base.txt is a requirements file; setup.py installs install_requires; Maven and
+        conda have no lockfile OSV reads offline: none of them may pass unaudited."""
+        self.write("requirements/base.txt", "flask>=3\n")
+        self.write("api/requirements/prod.txt", "flask==3.0.0\n")
+        self.write("api/requirements/base.in", "flask\n")
+        self.write("setup.py", "setup(install_requires=['httpx'])\n")
+        self.write("tools/setup.py", "setup(name='t')\n")
+        self.write("java/pom.xml", "<project/>\n")
+        self.write("env/environment.yml", "name: x\n")
+        self.assertEqual(self.run_producer(), 0)
+        meta = json.loads(self.out.read_text())["aisec"]
+        self.assertEqual(meta["lockfiles"], ["api/requirements/prod.txt"])
+        self.assertEqual(meta["unlocked_manifests"],
+                         ["env/environment.yml", "java/pom.xml", "requirements/base.txt", "setup.py"])
+
+    def test_an_exclude_that_matches_everything_is_refused(self) -> None:
+        self.write("requirements.txt", "flask>=3\n")
+        for pattern in ("*", "?*", "[!.]*", "*/*,*"):  # judged by what they match, not how they are spelt
+            with self.subTest(pattern=pattern), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(self.run_producer("--exclude", pattern), 2)
+            self.assertFalse(self.out.exists())
+        self.assertEqual(self.run_producer("--exclude", "*/fixtures/*,labs/*"), 0)  # ordinary exclusions still work
+
     def test_excluded_fixtures_are_ignored(self) -> None:
-        self.write("fase6/fixtures/osv-offline-npm/package-lock.json", "{}")
+        self.write("lab6/fixtures/osv-offline-npm/package-lock.json", "{}")
         self.assertEqual(self.run_producer("--exclude", "*/fixtures/*"), 0)
         self.assertEqual(json.loads(self.out.read_text())["aisec"]["lockfiles"], [])
 

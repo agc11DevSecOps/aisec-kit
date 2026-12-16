@@ -14,7 +14,7 @@ last reviewed. A score that moves more than the tolerance is a finding.
 
     # record (after reviewing the classifier):
     python evals/classifier_fingerprint.py --root . \\
-        --target fase3-semantic-firewall:app.prompt_guard:check_prompt_injection \\
+        --target my-app:app.prompt_guard:check_prompt_injection \\
         --fingerprint .aisec/classifier-fingerprint.json --update
     # check:
     python evals/classifier_fingerprint.py --root . --fingerprint .aisec/classifier-fingerprint.json \\

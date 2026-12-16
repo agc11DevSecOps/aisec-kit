@@ -32,7 +32,7 @@ from . import ext_mcp_pb2_grpc as pb_grpc
 from .results import clean_tool_result
 
 log = logging.getLogger("aisec_guard")
-VERSION = "1.0.0"  # released with the kit: the same as the kit's VERSION file (a test keeps them equal)
+VERSION = "1.0.1"  # released with the kit: the same as the kit's VERSION file (a test keeps them equal)
 
 
 def audit(event: str, **fields) -> None:

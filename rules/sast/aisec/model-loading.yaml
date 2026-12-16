@@ -9,6 +9,7 @@ rules:
     severity: ERROR
     languages: [python]
     metadata:
+      security-severity: High  # what the gate reads (G2 blocks at High)
       category: security
       cwe: "CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
       owasp-llm: "LLM03:2025 Supply Chain"
@@ -21,6 +22,7 @@ rules:
     severity: WARNING
     languages: [python]
     metadata:
+      security-severity: Medium  # what the gate reads (G2 blocks at High)
       category: security
       cwe: "CWE-494: Download of Code Without Integrity Check"
       owasp-llm: "LLM03:2025 Supply Chain"
@@ -41,6 +43,7 @@ rules:
     severity: ERROR
     languages: [python]
     metadata:
+      security-severity: High  # what the gate reads (G2 blocks at High)
       category: security
       cwe: "CWE-502: Deserialization of Untrusted Data"
       owasp-llm: "LLM03:2025 Supply Chain"

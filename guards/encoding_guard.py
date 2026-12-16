@@ -5,7 +5,7 @@
 A text classifier such as Prompt Guard only sees the characters it is given.
 An instruction wrapped in Base64, hex, percent-encoding, ROT13, letter-by-letter
 spelling, zero-width characters or Unicode tag characters is not recognisable
-until it is decoded (measured blind spot in Fase 0 and Fase 3). This guard does
+until it is decoded (a blind spot measured on encoded-injection.v1.jsonl). This guard does
 the decoding, with no model and no network:
 
 1. Normalise: NFKC, reveal Unicode tag characters, drop zero-width and bidi controls.

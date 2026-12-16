@@ -22,7 +22,8 @@ On macOS: `brew install python@3.12`, or the installer from python.org.
 ## 2. Set up the tool environment (once per machine)
 
 ```bash
-python3.12 <kit>/tools/bootstrap.py --repo /path/to/your/repo
+git clone https://github.com/agc11DevSecOps/aisec-kit ~/aisec-kit
+python3.12 ~/aisec-kit/tools/bootstrap.py --repo /path/to/your/repo
 ```
 
 It creates `~/.venvs/aisec-tools`, installs the tools from the lock file with
@@ -33,7 +34,7 @@ writes the repository's pre-commit hook, and ends with `aisec.py doctor`. Add
 Check:
 
 ```bash
-~/.venvs/aisec-tools/bin/python <kit>/aisec.py doctor --root /path/to/your/repo
+~/.venvs/aisec-tools/bin/python ~/aisec-kit/aisec.py doctor --root /path/to/your/repo
 ```
 
 Every line must read `ok` or `skip` (a gate that does not apply to this repository,
@@ -41,17 +42,35 @@ for example `zizmor` without `.github/workflows`). `missing` lines print their f
 
 ## 3. Declare the repository
 
+The examples in `~/aisec-kit/examples/dot-aisec/` each turn on what they describe, so copy only
+those your profiles use (README, Quick start step 2). For `llm-app`:
+
 ```bash
-cp -r <kit>/examples/dot-aisec /path/to/your/repo/.aisec
+mkdir -p /path/to/your/repo/.aisec
+cp ~/aisec-kit/examples/dot-aisec/agents.manifest.json ~/aisec-kit/examples/dot-aisec/reviewed_artifacts.json /path/to/your/repo/.aisec/
 ```
 
-What each profile asks of you, and what the kit supplies, is in docs/REQUIREMENTS.md. Then, in `.aisec/`:
+`deep-reviews.json` opts the repository into G14 at release; `mcp-gateway.json` and
+`mcp.allowlist.json` are for `mcp-agent` and name files (`deploy/agentgateway.yaml`,
+`deploy/guard.json`) you must have. What each profile asks of you, and what the kit supplies, is in
+docs/REQUIREMENTS.md. Then, in `.aisec/`:
 
-- `profiles.json`: which profiles apply (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`).
-  Profile gates only run when declared, and then their evidence is mandatory.
-- `agents.manifest.json`: your agents, for G10 (Rule of Two).
-- `vars.json`: `{"requirements": "requirements.txt"}` so G3 audits your dependencies.
+- Create `profiles.json` with the profiles that apply, for example `{"profiles": ["llm-app"]}`
+  (`llm-app`, `mcp-agent`, `coding-agent`, `own-models`). Profile gates only run when declared,
+  and then their evidence is mandatory. Without it only the six gates for every repository run.
+- Edit `agents.manifest.json`: it describes an example agent, and G10 judges whatever is there.
+  Replace it with your agents.
+- Edit `reviewed_artifacts.json`: it starts empty, so G7 pins nothing until you list your system
+  prompts and skills, one entry each: `{"path": "prompts/system.txt", "reviewed": true}` (set
+  `reviewed` once someone has reviewed the file). Then pin their hashes, from the repository:
+  `python3 ~/aisec-kit/producers/hash_manifest.py --root . --manifest .aisec/reviewed_artifacts.json --out /dev/null --update`.
+  A path that does not exist is refused.
+- Create `vars.json` with `{"requirements": "requirements.txt"}` so pip-audit (G3, advisory) reads
+  your requirements; OSV-Scanner (G3) finds the lockfiles on its own.
 - `mcp-gateway.json`, `mcp.allowlist.json`: only with the `mcp-agent` profile.
+
+`aisec.py doctor --stage evaluation` names any file or variable a declared profile still needs
+(`eval_target` for G8, `agent_model` and AgentDojo for G9) before a run blocks on it.
 
 Keep the kit's policy unless you need exclusions. A `.aisec/policy.json` of your own
 must still contain every enforcing gate of the kit, or list it in `disabled_gates` as an
@@ -62,7 +81,7 @@ reports it as `NOT IN POLICY` and blocks.
 
 ```bash
 source ~/.venvs/aisec-tools/bin/activate
-python <kit>/aisec.py run --stage pr --root /path/to/your/repo
+python ~/aisec-kit/aisec.py run --stage pr --root /path/to/your/repo
 ```
 
 Exit code `0` passed, `1` a blocking gate failed, `2` configuration error. The report
@@ -82,7 +101,7 @@ candidates block from the first day, then audit them and return to strict:
 ```bash
 cd /path/to/your/repo
 detect-secrets scan > .secrets.baseline
-cp <kit>/policy/ai-security-gates.v2.json .aisec/policy.json
+cp ~/aisec-kit/policy/ai-security-gates.v2.json .aisec/policy.json
 python - <<'PY'
 import json
 path = ".aisec/policy.json"
@@ -96,9 +115,12 @@ git add .secrets.baseline .aisec/policy.json
 On fastmcp (about 1,200 Python files) the baseline took 81 seconds; G1 went from 337
 findings to none, and a token added afterwards blocked at once. Later, `detect-secrets audit
 .secrets.baseline` marks each entry, and removing `accept_unaudited_baseline` returns to
-strict: only audited entries are skipped.
+strict: only audited entries are skipped. While in ratchet mode, a pull request that
+regenerates the baseline turns its own new secrets into "known debt": keep `.secrets.baseline`
+under CODEOWNERS (section 5) so that change needs a second person.
 
-From now on every `git commit` runs the doctor, the kit's tests and the PR gates.
+From now on every `git commit` runs the doctor and the PR gates, the same command as CI, so a
+commit the hook lets through is one CI lets through. (The kit's own tests run only on commits to the kit.)
 Skip once, deliberately, with `git commit --no-verify`.
 
 ### Secrets: the first full picture, then every change
@@ -139,36 +161,46 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "17 3 * * 1"   # weekly: G1 scans the whole repository even when nothing is pushed
+    - cron: "17 6 * * 1"   # weekly: G1 scans the whole repository even when nothing is pushed
+  workflow_dispatch:   # by hand: the PR gates, then supply chain and evaluation on your ai-eval runner
 permissions:
   contents: read
 jobs:
   aisec:
-    uses: <owner>/aisec-kit/.github/workflows/aisec-kit.yml@<40-char-sha>
+    uses: agc11DevSecOps/aisec-kit/.github/workflows/aisec-kit.yml@10960b3e9f68aa98848b59ba5b8cc7fa981a278e  # v1.0.0
     with:
-      kit_repository: "<owner>/aisec-kit"
-      kit_ref: "<the same 40-char-sha>"
+      kit_repository: "agc11DevSecOps/aisec-kit"
+      # kit_ref: the same commit SHA as in uses:, alone on its line (G1 accepts a pinned SHA only there)
+      kit_ref: 10960b3e9f68aa98848b59ba5b8cc7fa981a278e
+      run_evaluation: ${{ github.event_name == 'workflow_dispatch' }}
       requirements: "requirements.txt"
-    secrets:
-      kit_token: ${{ secrets.AISEC_KIT_TOKEN }}   # only while the kit repository is private
 ```
 
 - Pin the kit by commit SHA, in both places. Branches and tags are refused.
-- A private kit needs two things, or the calling repository's run never starts or cannot fetch the kit:
+- The kit is public: checking it out needs no token.
+- If you run a private copy of the kit instead, it needs two things, or the calling repository's run never starts or cannot fetch the kit:
   1. The kit repository allows its workflows to be used by your other repositories:
      Settings → Actions → General → Access, or
-     `gh api -X PUT repos/<owner>/aisec-kit/actions/permissions/access -f access_level=user`
+     `gh api -X PUT repos/<owner>/<kit-repo>/actions/permissions/access -f access_level=user`
      (`organization` for an organization). Without it the caller's run fails before any job starts,
      and the pull request shows no checks at all.
   2. `kit_token`: a fine-grained token with *Contents: read* on the kit repository, stored as a
-     secret in the calling repository. A token scoped to another repository gets a 403 when the
-     job checks the kit out.
+     secret in the calling repository and passed as `secrets: kit_token: ${{ secrets.AISEC_KIT_TOKEN }}`.
+     A token scoped to another repository gets a 403 when the job checks the kit out.
 - The job installs the same lock file and binaries as `bootstrap.py`, on `ubuntu-24.04`
   with Python 3.12, so a green laptop run predicts a green CI run.
 - Make the check required (branch protection or a ruleset) so a red gate blocks the merge.
+- Protect what the gates read. A pull request is judged with its own `.aisec/` files, secrets
+  baseline and `.semgrepignore`, so a change to them can change the verdict: a higher
+  threshold, a new exception, a prompt pinned again, a baseline regenerated with a new secret in
+  it. Copy `~/aisec-kit/examples/CODEOWNERS` to `.github/CODEOWNERS`, name your security owners
+  and turn on "Require review from Code Owners", so each of those changes needs a second person.
+  Inline suppressions (`# nosec`, `nosemgrep`, `pragma: allowlist secret`) are honoured by the
+  scanners and need the same eye in code review. (1.1 lists every change to these files at the
+  top of the pull-request report.)
 - `run_evaluation: true` adds the `supply_chain` (G6) and `evaluation` (G8, G9) stages on a
   self-hosted runner labelled `ai-eval`, never on pull requests. The runner needs Python 3.12
-  and, for local models, Ollama on `127.0.0.1:11434`; the job builds the tool, model-tool and
+  and, for local models, Ollama on `127.0.0.1:11434` started with `OLLAMA_NO_CLOUD=1`, so nothing leaves the host; the job builds the tool, model-tool and
   agent-evaluation environments from their locks and keeps them while the locks are unchanged.
   Their variables go in `.aisec/vars.json`, for example:
 
@@ -177,8 +209,17 @@ jobs:
   ```
 
   A remote model API (for example G9's agent through an OpenAI-compatible endpoint, with
-  `"agent_api_url": "https://..."`) needs `secrets: model_api_key:`, and only ever synthetic
-  data or the data owner's written permission.
+  `"agent_api_url": "https://..."`) needs its key, and only ever synthetic data or the data
+  owner's written permission. Store the key as a repository secret
+  (`gh secret set AISEC_MODEL_API_KEY < ~/path/to/key-file`) and pass it in the `aisec` job,
+  under `with:` and at the same indentation:
+
+  ```yaml
+      secrets:
+        model_api_key: ${{ secrets.AISEC_MODEL_API_KEY }}
+  ```
+
+  Without it G9 reports MISSING with "AISEC_API_KEY is empty".
 
 ### The evaluation runner
 
@@ -193,8 +234,8 @@ runner's release page and check the hash):
 ```bash
 sudo useradd --create-home --shell /bin/bash ghrunner     # unprivileged; never your own user
 sudo -u ghrunner bash -c 'mkdir -p ~/actions-runner && cd ~/actions-runner \
-  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz \
-  && echo "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  r.tar.gz" | sha256sum -c \
+  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.339.0/actions-runner-linux-x64-2.339.0.tar.gz \
+  && echo "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599  r.tar.gz" | sha256sum -c \
   && tar xzf r.tar.gz && rm r.tar.gz'
 ```
 
@@ -204,13 +245,42 @@ out of its reach), and Python 3.12 must be on its `PATH`.
 Each evaluation, from the calling repository, with `gh` logged in:
 
 ```bash
-<kit folder>/tools/eval_runner.sh        # terminal 1: registers for one job and waits
-gh workflow run <your workflow>.yml      # terminal 2: run_evaluation must be true for this run
+~/aisec-kit/tools/eval_runner.sh         # terminal 1: registers for one job and waits
+gh workflow run aisec.yml                 # terminal 2: by hand, so run_evaluation is true (section 5)
 ```
 
 The script fetches the registration token with `gh` and hands it to the runner through its
 environment, never on the command line; when the job ends, or on Ctrl+C, it removes the
 registration and deletes the work folder. Start your app and Ollama before terminal 2.
+
+
+### The release gates (G14)
+
+The reusable workflow runs the pull-request, supply-chain and evaluation stages. Until 1.1 the
+`release` stage (G14, deep reviews up to date) runs in a job of your own. This one runs on a `v*` tag
+with the same kit commit as the `uses:` line, and puts the report in the run summary. Add
+`tags: ["v*"]` under `push:` in the workflow's `on:`.
+
+```yaml
+  release-gates:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: agc11DevSecOps/aisec-kit
+          # kit_ref: the same commit SHA as in uses:, alone on its line
+          ref: <the same 40-character commit SHA>
+          path: kit
+          persist-credentials: false
+      - name: Release gates
+        run: python3 kit/aisec.py run --stage release --root repo --summary "$GITHUB_STEP_SUMMARY"
+```
 
 ## Troubleshooting
 
@@ -220,14 +290,15 @@ registration and deletes the work folder. Start your app and Ollama before termi
 | `ModuleNotFoundError: No module named 'yaml'` in the tests | Another project's virtual environment is active | `deactivate`; the hook does not need any activated environment |
 | `G0-pipeline: evidence file not found` | `zizmor` was not installed where the gates ran | `aisec.py doctor` names the missing tool and its fix |
 | `tool environment matches requirements-tools-lock.txt: N differ` | The environment predates the lock (a kit upgrade, or a package installed by hand) | `pip install --require-hashes -r requirements-tools-lock.txt` in it, or rerun `bootstrap.py` |
-| `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | `rm -rf ~/.venvs/aisec-tools && python3.12 tools/bootstrap.py --repo .` |
+| `[missing] Python 3.10` from the doctor or the hook | The environment was built with the wrong Python | From your repository: `rm -rf ~/.venvs/aisec-tools && python3.12 ~/aisec-kit/tools/bootstrap.py --repo .` |
 | `bootstrap: … exists and is not the aisec hook` | The repository already has a pre-commit hook | Chain it yourself, or `--force` to replace it |
 | `NOT IN POLICY` for a gate | Your `.aisec/policy.json` predates a gate of the kit | Add the gate, or list it in `disabled_gates` with a reason |
 | `[timeout] deps-pip-audit` or `deps-osv`, "answered too slowly" | PyPI or api.osv.dev did not answer within 180 s, twice | Rerun the job; the pip-audit gate is advisory, the OSV gate blocks until it gets an answer |
+| `[tool_error] deps-osv` with `Forbidden` or a connection error; G3 `MISSING` | The machine cannot reach api.osv.dev (a proxy, a firewall, no network). The pre-commit hook needs it too once the repository has a lockfile | Allow https://api.osv.dev, or commit with `--no-verify` while offline: CI runs the same gate and blocks there |
 | `kit_ref must be a 40-character commit SHA` | A branch or tag was given | Use the commit SHA |
 | The evaluation job stays queued: "Waiting for a runner to pick up this job" | No runner labelled `ai-eval` is online for that repository. The runner is ephemeral, so it is never online on its own, and one registered for another repository does not count | Start `tools/eval_runner.sh` in the calling repository (section 5, the evaluation runner) and the job continues; or cancel it with `gh run cancel <run-id>`. Start the runner before `gh workflow run`. Waiting costs nothing, and GitHub fails a job that waits more than 24 hours |
 | `eval_runner: no runner in /home/ghrunner/actions-runner` | The runner was never installed for that user | The one-time step in section 5 |
-| Checkout of the kit fails with `could not read Username` | `kit_token` has expired | Regenerate the token and set the secret again from a file: `gh secret set AISEC_KIT_TOKEN < file` |
-| Checkout of the kit fails in CI with a 403 | Private kit without `kit_token`, or a token without access to the kit repository | Add the secret, or the kit repository to the token's access, as in section 5 |
-| The pull request shows no checks at all | The private kit repository does not allow its workflows to be used | Actions → General → Access on the kit repository (section 5) |
+| Checkout of a private copy of the kit fails with `could not read Username` | `kit_token` has expired | Regenerate the token and set the secret again from a file: `gh secret set AISEC_KIT_TOKEN < file` |
+| Checkout of the kit fails in CI with a 403 | A private copy of the kit without `kit_token`, or a token without access to the kit repository | Add the secret, or the kit repository to the token's access, as in section 5 |
+| The pull request shows no checks at all | A private copy of the kit does not allow its workflows to be used | Actions → General → Access on the kit repository (section 5) |
 | `cannot run …: No module named 'fingerprint_target'` | A fingerprint recorded with an older kit stored the kit's absolute path | Record it again with this kit (`classifier_fingerprint.py --update`); kit targets are now stored as `{kit}/…` |
