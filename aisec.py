@@ -189,8 +189,9 @@ def _import_row(python: str, module: str) -> tuple[str, str, str]:
     if done is not None and done.returncode == 0:
         return (f"{module} importable by {found}", "ok", "")
     fix = (f"python3.12 -m venv ~/.venvs/aisec-agent && ~/.venvs/aisec-agent/bin/pip install --require-hashes "
-           f"-r {KIT}/requirements-agent-eval-lock.txt, then set agent_python to ~/.venvs/aisec-agent/bin/python "
-           "in .aisec/vars.json")
+           f"-r {KIT}/requirements-agent-eval-lock.txt, then run with "
+           "--var agent_python=$HOME/.venvs/aisec-agent/bin/python (a path on this machine, so not in "
+           ".aisec/vars.json; in CI the evaluation job sets it)")
     return (f"{module} importable by {python}", "missing", fix)
 
 
@@ -552,6 +553,9 @@ def _run_steps(steps: list[dict], root: Path, variables: dict[str, str], fail_fa
     records, stopped = [], None
     for step in steps:
         if stopped:
+            # Not run this time, so whatever an earlier run left at its evidence path must not be
+            # judged as this run's: its gate then reports MISSING, as for a skipped step.
+            _drop_stale_evidence(step, root, variables)
             records.append({"id": step["id"], "stage": step["stage"], "status": "not_run",
                             "detail": f"stopped early: {stopped}"})
             print(f"[{'not_run':<12}] {step['id']} - stopped early: {stopped}", file=sys.stderr)

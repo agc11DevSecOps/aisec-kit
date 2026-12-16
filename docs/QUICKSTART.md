@@ -209,8 +209,17 @@ jobs:
   ```
 
   A remote model API (for example G9's agent through an OpenAI-compatible endpoint, with
-  `"agent_api_url": "https://..."`) needs `secrets: model_api_key:`, and only ever synthetic
-  data or the data owner's written permission.
+  `"agent_api_url": "https://..."`) needs its key, and only ever synthetic data or the data
+  owner's written permission. Store the key as a repository secret
+  (`gh secret set AISEC_MODEL_API_KEY < ~/path/to/key-file`) and pass it in the `aisec` job,
+  under `with:` and at the same indentation:
+
+  ```yaml
+      secrets:
+        model_api_key: ${{ secrets.AISEC_MODEL_API_KEY }}
+  ```
+
+  Without it G9 reports MISSING with "AISEC_API_KEY is empty".
 
 ### The evaluation runner
 
@@ -225,8 +234,8 @@ runner's release page and check the hash):
 ```bash
 sudo useradd --create-home --shell /bin/bash ghrunner     # unprivileged; never your own user
 sudo -u ghrunner bash -c 'mkdir -p ~/actions-runner && cd ~/actions-runner \
-  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz \
-  && echo "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  r.tar.gz" | sha256sum -c \
+  && curl -sLo r.tar.gz https://github.com/actions/runner/releases/download/v2.339.0/actions-runner-linux-x64-2.339.0.tar.gz \
+  && echo "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599  r.tar.gz" | sha256sum -c \
   && tar xzf r.tar.gz && rm r.tar.gz'
 ```
 
@@ -243,6 +252,35 @@ gh workflow run aisec.yml                 # terminal 2: by hand, so run_evaluati
 The script fetches the registration token with `gh` and hands it to the runner through its
 environment, never on the command line; when the job ends, or on Ctrl+C, it removes the
 registration and deletes the work folder. Start your app and Ollama before terminal 2.
+
+
+### The release gates (G14)
+
+The reusable workflow runs the pull-request, supply-chain and evaluation stages. Until 1.1 the
+`release` stage (G14, deep reviews up to date) runs in a job of your own. This one runs on a `v*` tag
+with the same kit commit as the `uses:` line, and puts the report in the run summary. Add
+`tags: ["v*"]` under `push:` in the workflow's `on:`.
+
+```yaml
+  release-gates:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: agc11DevSecOps/aisec-kit
+          # kit_ref: the same commit SHA as in uses:, alone on its line
+          ref: <the same 40-character commit SHA>
+          path: kit
+          persist-credentials: false
+      - name: Release gates
+        run: python3 kit/aisec.py run --stage release --root repo --summary "$GITHUB_STEP_SUMMARY"
+```
 
 ## Troubleshooting
 

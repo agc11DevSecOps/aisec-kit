@@ -561,6 +561,29 @@ class CliTests(Repo):
         self.assertEqual((code, report["steps"][0]["status"], report["gates"][0]["status"]),
                          (1, "skipped", "missing_evidence"))
 
+    def test_a_step_stopped_early_leaves_no_evidence_to_judge(self) -> None:
+        """With --fail-fast, a step after a blocking one is not run: its left-over report (here a
+        clean one from an earlier run) must not show its gate as passing in this run."""
+        bad = {"runs": [{"tool": {"driver": {"name": "x"}}, "results": [
+            {"ruleId": "r", "level": "error", "message": {"text": "m"}, "locations": []}]}]}
+        clean = {"runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]}
+        self.write("reports/aisec/second.json", clean)  # what an earlier run left
+        cfg = self.config([
+            {"id": "first", "stage": "pr", "evidence": "{evidence_dir}/first.json",
+             "argv": ["{python}", "-c", "import json,sys; open(sys.argv[1],'w').write(json.dumps(%r))" % bad,
+                      "{root}/{evidence_dir}/first.json"]},
+            {"id": "second", "stage": "pr", "evidence": "{evidence_dir}/second.json", "argv": ["{python}", "-c", "pass"]}])
+        pol = self.policy([
+            {"id": "G1", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/first.json", "mode": "enforce"},
+            {"id": "G2", "stage": "pr", "adapter": "sarif", "evidence": "reports/aisec/second.json", "mode": "enforce"}])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = aisec.main(["run", "--stage", "pr", "--root", str(self.root), "--config", str(cfg),
+                               "--policy", str(pol), "--fail-fast"])
+        report = json.loads((self.root / "reports/aisec/report-pr.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertEqual([s["status"] for s in report["steps"]], ["ran", "not_run"])
+        self.assertEqual([g["status"] for g in report["gates"]], ["fail", "missing_evidence"])
+
     def test_the_repository_cannot_move_the_built_in_variables(self) -> None:
         """vars.json pointing evidence_dir at committed fake reports would let a pull request pick its verdict."""
         for name in ("evidence_dir", "kit", "python", "root", "today"):

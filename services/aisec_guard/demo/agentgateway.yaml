@@ -18,6 +18,9 @@ mcp:
       - kind: remote
         host: "127.0.0.1:9001"
         failureMode: failClosed
+        policies:
+          http:
+            requestTimeout: 120s  # agentgateway waits 10 s by default; a real intent model needs longer
         metadata:
           tool: "mcp.tool.name"
         methods:

@@ -2,6 +2,20 @@
 
 ## 1.0.1 (2026-12-05)
 
+- Found in the second end-to-end session:
+  - A step that fail-fast does not run (`not_run`) removes whatever an earlier run left at its evidence path, as a skipped step already did. Its gate judged that old evidence as this run's: in the session, a guardrail regression that never ran showed PASS.
+  - docs/REQUIREMENTS.md: the own-models walkthrough ended in `deny` when followed as written. Its metadata lacked licence, datasets and use cases, which the example policy requires (a complete AIBOM), and it did not say to put your publisher and model in the policy.
+  - docs/QUICKSTART.md: an example release job for G14, which the README asked for and never showed.
+  - The doctor's fix for a missing AgentDojo passes `agent_python` with `--var`, instead of writing a path on this machine into `.aisec/vars.json`.
+  - Quick start: the evaluation runner install uses actions/runner 2.339.0 (SHA-256 from its release page).
+  - G13: with no recall gap, `paired-eval.json` names no worse framing (it named the first framing).
+  - A stage where no gate applies (wrong `--root`, or no profile declared) now says nothing was checked, instead of an empty table under "all blocking gates passed". The exit code stays 0.
+  - G9's agent-eval lock no longer installs orjson 3.13.0 (PYSEC-2026-4406 and the other December 2026 orjson advisories, no upstream fix): langsmith 0.17.0 and langgraph-sdk 0.4.17 moved to the meteorjson fork, and deepdiff 9.3.0 no longer pulls cachebox. Only those packages changed.
+  - README limits: G9's reachable-goal check can fail on one goal in one run with an API model, and the gate then blocks with no attack succeeding.
+  - README limits: the intent guard with a small local model sometimes withholds clean how-to documentation, and after cutting an injected line often withholds the whole page (fails closed).
+  - aisec-guard: agentgateway waits 10 seconds for the guard by default, shorter than the guard needs with a real model to clean a suspicious result (17 to 39 seconds with qwen3:8b), so such results were denied instead of cleaned. The README explains `requestTimeout` and the demo config sets it.
+  - Quick start: the `secrets: model_api_key:` lines a remote model API needs in the calling workflow, and the repository secret behind them (the third CI evaluation of the demo stopped there).
+  - README limits: the kit's classifier fingerprint can block with nothing changed (a benign question flipped in 3 of 7 runs, two of them in CI); record it only once every case scores the same over a few runs. Scoring each case several times is planned for 1.1.
 - Found in the end-to-end session:
   - G3 reports N/A, not PASS, when the repository has no dependency manifest or lockfile at all: it had nothing to audit.
   - README step 4 says what a single maintainer can do, since GitHub does not let anyone approve their own pull request.

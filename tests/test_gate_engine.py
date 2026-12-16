@@ -313,6 +313,13 @@ class ExceptionTests(GateTestCase):
         self.assertFalse(result.blocks)
         self.assertIn("| FAIL (advisory, does not block) |", ge.render_markdown([result], "test"))
 
+    def test_a_stage_with_no_gate_says_nothing_was_checked(self) -> None:
+        # Seen in the end-to-end session: the evaluation stage run from the wrong directory printed an
+        # empty table under "all blocking gates passed".
+        markdown = ge.render_markdown([], "test")
+        self.assertIn("nothing was checked", markdown)
+        self.assertNotIn("all blocking gates passed", markdown)
+
     def test_expired_exception_does_not_suppress(self) -> None:
         fp = self._fingerprint()
         result = self.run_gate(gate(), [self._exception(fp, "2026-11-01")])

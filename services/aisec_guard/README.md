@@ -53,6 +53,20 @@ agentgateway is pinned by SHA-256 in the kit: `python3 ../../tools/install_binar
 The client can end with an `anyio.ClosedResourceError` traceback when it closes the session; the
 output above it is the result.
 
+Give the gateway time to wait for the guard. agentgateway waits 10 seconds for a remote
+processor and then treats it as down: with `failClosed`, the tool call is denied. With a real
+intent model a clean result takes a few seconds, but a suspicious one takes several model calls to
+find the lines to remove (17 to 39 seconds with qwen3:8b on a laptop GPU in our tests). Under the
+default, every suspicious result is denied instead of cleaned. Set `requestTimeout` on the remote
+processor above the slowest `ms` the guard logs with your model, as `demo/agentgateway.yaml` does:
+
+    - kind: remote
+      host: "127.0.0.1:9001"
+      failureMode: failClosed
+      policies:
+        http:
+          requestTimeout: 120s
+
 Always set `SESSION_KEY`: without it agentgateway generates a session key and writes it into
 the config file itself (`config.session.key`), which would then be committed. The kit's G1 gate
 caught exactly that during development. In production, mount the config read-only and take
