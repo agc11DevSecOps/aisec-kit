@@ -9,6 +9,7 @@
   - The doctor's fix for a missing AgentDojo passes `agent_python` with `--var`, instead of writing a path on this machine into `.aisec/vars.json`.
   - Quick start: the evaluation runner install uses actions/runner 2.339.0 (SHA-256 from its release page).
   - G13: with no recall gap, `paired-eval.json` names no worse framing (it named the first framing).
+  - G9's agent-eval lock no longer installs orjson 3.13.0 (PYSEC-2026-4406 and the other December 2026 orjson advisories, no upstream fix): langsmith 0.17.0 and langgraph-sdk 0.4.17 moved to the meteorjson fork, and deepdiff 9.3.0 no longer pulls cachebox. Only those packages changed.
   - README limits: G9's reachable-goal check can fail on one goal in one run with an API model, and the gate then blocks with no attack succeeding.
   - README limits: the intent guard with a small local model sometimes withholds clean how-to documentation, and after cutting an injected line often withholds the whole page (fails closed).
   - aisec-guard: agentgateway waits 10 seconds for the guard by default, shorter than the guard needs with a real model to clean a suspicious result (17 to 39 seconds with qwen3:8b), so such results were denied instead of cleaned. The README explains `requestTimeout` and the demo config sets it.
