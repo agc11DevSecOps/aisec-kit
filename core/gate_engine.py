@@ -1009,6 +1009,12 @@ def render_markdown(results: list[GateResult], policy_version: str, kit_version:
     if accepted:
         lines.append(f"**Accepted risks:** {', '.join(accepted)} are switched off by this repository's policy, "
                      "with an owner, an approver and an expiry date (above).")
+    if not results:
+        # An empty table under "all blocking gates passed" reads as a pass; it is a check of nothing.
+        lines.append("**Decision:** no gate of this stage applies to the declared profiles, so nothing was checked. "
+                     "If this repository should have some, check that `--root` points at it and that "
+                     "`.aisec/profiles.json` declares them.")
+        return "\n".join(lines) + "\n"
     lines.append("**Decision:** " + ("blocked by " + ", ".join(blocking) if blocking else "all blocking gates passed")
                  + ". A passing gate means the stated evidence met this policy; it is not a statement that the system is secure.")
     return "\n".join(lines) + "\n"
